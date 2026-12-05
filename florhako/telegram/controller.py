@@ -21,6 +21,7 @@ log = logging.getLogger(__name__)
 
 TG_LIMIT = 4000
 MAX_STOCK_FILE = 1_000_000
+MAX_MESSAGE = 2000  # длинные простыни обрезаем: дешевле и безопаснее для промпта
 SORRY = "Извините, у меня временные неполадки. Попробуйте, пожалуйста, ещё раз через минуту 🙏"
 
 
@@ -134,6 +135,9 @@ class BotController:
 
     # ---------- сообщения ----------
     async def handle_text(self, bot: Any, chat_id: int, name: str, text: str) -> None:
+        text = text.strip()[:MAX_MESSAGE]
+        if not text:
+            return
         async with self._locks[chat_id]:  # сообщения одного чата — строго по очереди
             session = self.sessions.get(chat_id, self.role(chat_id))
             session.customer_name = session.customer_name or name

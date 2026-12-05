@@ -136,3 +136,9 @@ async def test_florist_reconcile_tool(toolbox):
     assert r["clean"] is True
     alerts = await toolbox.execute("stock_alerts", {}, ToolContext(Session(1, "florist")))
     assert alerts["alerts"] and "Букет дня" in alerts["bouquet_of_the_day"]
+
+
+async def test_long_message_is_trimmed(shop):
+    ctl = controller(shop, llm_reply("ок"))
+    await ctl.handle_text(Bot(), CLIENT, "", "а" * 10_000)
+    assert len(ctl.sessions.get(CLIENT, "customer").history[0]["content"]) == 2000
