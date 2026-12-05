@@ -5,7 +5,9 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import re
 from dataclasses import dataclass, field
+from types import SimpleNamespace
 from typing import Any
 
 from florhako.agent.prompts import system_prompt
@@ -15,6 +17,8 @@ from florhako.agent.tools import ToolContext, Toolbox
 log = logging.getLogger(__name__)
 
 MAX_STEPS = 8
+# YandexGPT иногда пишет вызов инструмента текстом: «[compose_bouquet]\n{"budget": 20000}»
+_TEXT_CALL = re.compile(r"\[([a-z_]+)\]\s*(?=\{)")
 FALLBACK = "Извините, я запутался. Опишите, пожалуйста, какой букет нужен — повод и бюджет."
 
 
@@ -50,9 +54,10 @@ class FlowerAgent:
             messages = [{"role": "system", "content": system_prompt(session.role, self.shop_name)},
                         *session.history]
             response = await self.llm.chat.completions.create(
-                model=self.model, messages=messages, tools=tools, temperature=self.temperature)
+                model=self.model, messages=messages, tools=tools, tool_choice="auto",
+                temperature=self.temperature)
             msg = response.choices[0].message
-            calls = msg.tool_calls or []
+            calls = msg.tool_calls or self._calls_from_text(msg.content or "", tools)
             if not calls:
                 answer = (msg.content or "").strip() or "Готово!"
                 session.history.append({"role": "assistant", "content": answer})
@@ -60,7 +65,7 @@ class FlowerAgent:
                 return AgentReply(answer, ctx.outbox)
 
             session.history.append({
-                "role": "assistant", "content": msg.content or "",
+                "role": "assistant", "content": (msg.content or "") if msg.tool_calls else "",
                 "tool_calls": [{"id": c.id, "type": "function",
                                 "function": {"name": c.function.name, "arguments": c.function.arguments}}
                                for c in calls],
@@ -70,6 +75,25 @@ class FlowerAgent:
             session.history.extend(results)
         session.trim()
         return AgentReply(FALLBACK, ctx.outbox)
+
+    @staticmethod
+    def _calls_from_text(content: str, tools: list[dict[str, Any]]) -> list[Any]:
+        """Распознать вызовы инструментов, которые модель написала текстом вместо tool_calls."""
+        known = {t["function"]["name"] for t in tools}
+        decoder = json.JSONDecoder()
+        calls = []
+        for match in _TEXT_CALL.finditer(content):
+            if match.group(1) not in known:
+                continue
+            try:
+                args, _ = decoder.raw_decode(content, match.end())
+            except json.JSONDecodeError:
+                continue
+            calls.append(SimpleNamespace(id=f"text-call-{len(calls) + 1}", function=SimpleNamespace(
+                name=match.group(1), arguments=json.dumps(args, ensure_ascii=False))))
+        if calls:
+            log.info("Вызовы инструментов распознаны из текста: %s", [c.function.name for c in calls])
+        return calls
 
     async def _call(self, call: Any, ctx: ToolContext) -> dict[str, Any]:
         try:

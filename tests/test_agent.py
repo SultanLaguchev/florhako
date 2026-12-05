@@ -73,3 +73,19 @@ def test_history_trim_starts_with_user():
                       {"role": "tool", "content": "{}"}]
     s.trim()
     assert len(s.history) <= 30 and s.history[0]["role"] == "user"
+
+
+async def test_tool_call_written_as_text_is_executed(toolbox):
+    # так иногда отвечает YandexGPT вместо tool_calls
+    text = 'Сейчас подберу.\n\n[compose_bouquet]\n{"budget": 5000, "colors": ["нежные"]}'
+    llm = ScriptedLLM(reply(text), reply("Готово, три варианта выше."))
+    ctx = ToolContext(Session(1, CUSTOMER))
+    result = await FlowerAgent(llm, "m", toolbox, "F").handle(ctx, "букет на 5000")
+    assert len(result.outbox) == 3 and result.text.startswith("Готово")
+    assert ctx.session.history[1]["tool_calls"][0]["function"]["name"] == "compose_bouquet"
+
+
+async def test_unknown_text_call_is_plain_answer(toolbox):
+    llm = ScriptedLLM(reply('[restock]\n{"item_id": "peony", "qty": 5}'))  # нет у клиента
+    result = await FlowerAgent(llm, "m", toolbox, "F").handle(ToolContext(Session(1, CUSTOMER)), "?")
+    assert result.text.startswith("[restock]") and result.outbox == []
