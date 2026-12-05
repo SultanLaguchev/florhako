@@ -131,6 +131,11 @@ class Toolbox:
                   _obj(("item_id", "qty"), item_id=_STR, qty=_INT, price=_INT), (FLORIST,), self.restock)
         self._add("yookassa_payments", "Платежи магазина прямо из ЮKassa (MCP get_payments) за N дней.",
                   _obj(days=_INT), (FLORIST,), self.yookassa_payments)
+        self._add("reconcile_payments",
+                  "Сверить заказы с платежами ЮKassa (MCP get_payments) за N дней: найти пропущенные оплаты и расхождения.",
+                  _obj(days=_INT), (FLORIST,), self.reconcile_payments)
+        self._add("stock_alerts", "Что заканчивается и что скоро завянет, плюс предложение букета дня.",
+                  _obj(), (FLORIST,), self.stock_alerts)
         self._add("yookassa_refunds", "Возвраты магазина из ЮKassa (MCP get_refunds) за N дней.",
                   _obj(days=_INT), (FLORIST,), self.yookassa_refunds)
 
@@ -243,6 +248,17 @@ class Toolbox:
         return {"count": len(items), "payments": [
             {"id": p.get("id"), "status": p.get("status"), "amount": (p.get("amount") or {}).get("value"),
              "description": p.get("description"), "created_at": p.get("created_at")} for p in items[:20]]}
+
+    async def reconcile_payments(self, ctx: ToolContext, days: int = 1) -> dict[str, Any]:
+        r = await self.shop.reconcile(int(days))
+        return {"checked_payments": r.checked, "fixed_orders": r.fixed, "mismatches": r.mismatches,
+                "paid_but_missing_in_yookassa": r.missing_in_yookassa, "payments_without_order": r.unknown_payments,
+                "clean": r.clean}
+
+    async def stock_alerts(self, ctx: ToolContext) -> dict[str, Any]:
+        day = self.shop.bouquet_of_the_day()
+        return {"alerts": self.shop.stock_alerts(),
+                "bouquet_of_the_day": caption(1, day) if day else None}
 
     async def yookassa_refunds(self, ctx: ToolContext, days: int = 7) -> dict[str, Any]:
         items = await self.shop.yookassa_refunds(int(days))

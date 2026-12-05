@@ -11,3 +11,5 @@ __pycache__/
 data/*.sqlite3
 data/stock.csv
 cli_images/
+data/*.backup.csv
+data/*.upload.csv

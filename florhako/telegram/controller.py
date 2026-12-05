@@ -14,11 +14,13 @@ from florhako.agent.tools import STATUS_RU, money
 from florhako.factory import App
 from florhako.payments import PaymentError
 from florhako.shop import ShopError
+from florhako.stock import validate_csv
 from florhako.telegram import texts
 
 log = logging.getLogger(__name__)
 
 TG_LIMIT = 4000
+MAX_STOCK_FILE = 1_000_000
 SORRY = "Извините, у меня временные неполадки. Попробуйте, пожалуйста, ещё раз через минуту 🙏"
 
 
@@ -94,6 +96,37 @@ class BotController:
                 return "Журнал ведётся только при PAYMENTS_BACKEND=mcp."
             return texts.mcp_log(journal.recent(15), journal.stats())
         return "Не знаю такой команды."
+
+    async def reconcile(self, chat_id: int) -> str:
+        if not self.is_florist_chat(chat_id):
+            return "Эта команда только для флориста."
+        try:
+            return texts.reconciliation(await self.shop.reconcile(days=1))
+        except PaymentError as e:
+            return f"ЮKassa не ответила: {e}"
+
+    def replace_stock(self, chat_id: int, data: bytes) -> str:
+        """Флорист прислал CSV склада: проверяем и заменяем (старый файл — в резервную копию)."""
+        if not self.is_florist_chat(chat_id):
+            return "Загружать склад может только флорист."
+        if len(data) > MAX_STOCK_FILE:
+            return "Файл слишком большой."
+        path = self.app.settings.stock_file
+        tmp = path.with_suffix(".upload.csv")
+        tmp.write_bytes(data)
+        items, issues = validate_csv(tmp, self.shop.today)
+        fatal = [i for i in issues if i.fatal]
+        if fatal or not items:
+            tmp.unlink(missing_ok=True)
+            return "Склад не заменён, исправьте файл:\n" + "\n".join(
+                f"• {'строка ' + str(i.row) if i.row else 'файл'}: {i.message}" for i in (fatal or issues)[:15])
+        if path.exists():
+            path.replace(path.with_suffix(".backup.csv"))
+        tmp.replace(path)
+        warnings = [f"• {i.message}" for i in issues if not i.fatal][:10]
+        fresh = sum(1 for i in items if i.is_available(self.shop.today))
+        text = f"✅ Склад обновлён: {len(items)} позиций, в наличии {fresh}. Старый файл сохранён как резервная копия."
+        return text + ("\nЗамечания:\n" + "\n".join(warnings) if warnings else "")
 
     def customer_orders(self, chat_id: int) -> str:
         orders = self.shop.customer_orders(chat_id)

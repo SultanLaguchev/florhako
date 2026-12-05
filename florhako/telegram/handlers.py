@@ -41,6 +41,22 @@ def build_router(ctl: BotController) -> Router:
         else:
             await message.answer(ctl.customer_orders(message.chat.id))
 
+    @router.message(Command("reconcile"))
+    async def reconcile(message: Message) -> None:
+        await message.answer(await ctl.reconcile(message.chat.id))
+
+    @router.message(F.document)
+    async def document(message: Message, bot: Bot) -> None:
+        doc = message.document
+        if not ctl.is_florist_chat(message.chat.id) or not (doc.file_name or "").lower().endswith(".csv"):
+            await message.answer("Файлы принимаю только от флориста: CSV склада.")
+            return
+        if (doc.file_size or 0) > 1_000_000:
+            await message.answer("Файл слишком большой.")
+            return
+        buffer = await bot.download(doc)
+        await message.answer(ctl.replace_stock(message.chat.id, buffer.read()))
+
     @router.callback_query(F.data.startswith("check:"))
     async def check(callback: CallbackQuery) -> None:
         order_id = int(callback.data.split(":")[1])

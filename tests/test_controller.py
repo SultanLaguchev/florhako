@@ -106,3 +106,33 @@ def test_split_long_text():
     parts = split("строка\n" * 1500, limit=4000)
     assert len(parts) == 3 and all(len(p) <= 4000 for p in parts)
     assert split("") == []
+
+
+async def test_reconcile_command(shop):
+    ctl = controller(shop)
+    assert (await ctl.reconcile(CLIENT)).startswith("Эта команда")
+    assert "Всё сходится" in await ctl.reconcile(FLORIST)
+
+
+def test_florist_uploads_stock_csv(shop):
+    ctl = controller(shop)
+    header = "id,name,name_en,category,color,qty,price,stem_cm,received,shelf_life_days\n"
+    good = header + "rose,Роза белая,white rose,flower,белый,40,260,60,2026-12-05,7\n" \
+                    "euc,Эвкалипт,eucalyptus,green,зелёный,20,180,60,2026-12-05,14\n"
+    assert ctl.replace_stock(CLIENT, good.encode()).startswith("Загружать")
+    bad = header + "rose,Роза,rose,cactus,белый,1,100,60,2026-12-05,7\n"
+    reply = ctl.replace_stock(FLORIST, bad.encode())
+    assert reply.startswith("Склад не заменён") and "строка 2" in reply
+    assert len(shop.stock.all()) == 26  # старый склад на месте
+    reply = ctl.replace_stock(FLORIST, good.encode())
+    assert reply.startswith("✅ Склад обновлён: 2 позиций")
+    assert [i.id for i in shop.stock.all()] == ["rose", "euc"]
+    assert shop.settings.stock_file.with_suffix(".backup.csv").exists()
+
+
+async def test_florist_reconcile_tool(toolbox):
+    from florhako.agent import Session, ToolContext
+    r = await toolbox.execute("reconcile_payments", {"days": 1}, ToolContext(Session(1, "florist")))
+    assert r["clean"] is True
+    alerts = await toolbox.execute("stock_alerts", {}, ToolContext(Session(1, "florist")))
+    assert alerts["alerts"] and "Букет дня" in alerts["bouquet_of_the_day"]

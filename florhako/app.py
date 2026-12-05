@@ -36,6 +36,7 @@ FLORIST_COMMANDS = [BotCommand(command="stock", description="Остатки"),
                     BotCommand(command="expiring", description="Что скоро завянет"),
                     BotCommand(command="report", description="Продажи за неделю"),
                     BotCommand(command="orders", description="Последние заказы"),
+                    BotCommand(command="reconcile", description="Сверка с ЮKassa"),
                     BotCommand(command="mcp_log", description="Журнал вызовов MCP ЮKassa"),
                     BotCommand(command="as_customer", description="Режим клиента"),
                     BotCommand(command="as_florist", description="Режим флориста")]

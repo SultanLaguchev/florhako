@@ -19,7 +19,8 @@ WELCOME = (
 FLORIST_HELP = (
     "Это чат флориста {shop}. Сюда приходят оплаченные заказы и запросы на возврат.\n\n"
     "/stock — остатки\n/expiring — что скоро завянет\n/report — продажи за неделю (/report 30 — за месяц)\n"
-    "/orders — последние заказы\n/mcp_log — журнал вызовов MCP ЮKassa\n/as_customer — поговорить с ботом как клиент\n/as_florist — вернуться\n\n"
+    "/orders — последние заказы\n/reconcile — сверка с ЮKassa\n/mcp_log — журнал вызовов MCP ЮKassa\n/as_customer — поговорить с ботом как клиент\n/as_florist — вернуться\n\n"
+    "Новый склад — пришлите CSV-файл (как data/stock.example.csv), я проверю и заменю остатки.\n"
     "Можно и текстом: «привезли 50 красных роз 60 см по 350», «покажи платежи в ЮKassa за 3 дня»."
 )
 
@@ -89,4 +90,17 @@ def mcp_log(calls: list[MCPCall], stats: dict[str, int]) -> str:
         rows.append(f"{mark} {c.at:%H:%M:%S} {c.tool} · {c.duration_ms} мс · {c.summary}")
     rows.append("")
     rows.append("Всего: " + ", ".join(f"{tool} — {n}" for tool, n in stats.items()))
+    return "\n".join(rows)
+
+
+def reconciliation(r) -> str:
+    rows = [f"🔄 Сверка с ЮKassa (MCP get_payments): проверено платежей — {r.checked}"]
+    if r.fixed:
+        rows.append("Нашлись оплаты по заказам: " + ", ".join(f"№{n}" for n in r.fixed))
+    rows += [f"⚠️ {m}" for m in r.mismatches]
+    rows += [f"⚠️ заказ №{n}: оплачен у нас, нет в списке ЮKassa" for n in r.missing_in_yookassa]
+    if r.unknown_payments:
+        rows.append(f"Платежей без заказа в боте: {r.unknown_payments}")
+    if r.clean and not r.fixed:
+        rows.append("Всё сходится ✅")
     return "\n".join(rows)
