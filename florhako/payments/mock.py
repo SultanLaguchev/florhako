@@ -7,7 +7,7 @@ import uuid
 from datetime import datetime
 from typing import Any
 
-from florhako.payments.base import PENDING, SUCCEEDED, Payment, PaymentError, rub
+from florhako.payments.base import CANCELED, PENDING, SUCCEEDED, Payment, PaymentError, rub
 
 
 class MockGateway:
@@ -17,6 +17,7 @@ class MockGateway:
         self.autopay_seconds = autopay_seconds
         self._clock = clock
         self._payments: dict[str, tuple[Payment, float]] = {}
+        self._canceled: set[str] = set()
 
     async def check(self) -> list[str]:
         return ["create_payment", "get_payment"]
@@ -27,10 +28,16 @@ class MockGateway:
         self._payments[pid] = (payment, self._clock())
         return payment
 
+    def cancel(self, payment_id: str) -> None:
+        """Для тестов и демо: клиент закрыл страницу оплаты, платёж отменён."""
+        self._canceled.add(payment_id)
+
     async def get_payment(self, payment_id: str) -> Payment:
         if payment_id not in self._payments:
             raise PaymentError(f"Платёж {payment_id} не найден")
         payment, created = self._payments[payment_id]
+        if payment_id in self._canceled:
+            return Payment(payment.id, CANCELED, payment.amount, payment.confirmation_url)
         if self._clock() - created >= self.autopay_seconds:
             payment = Payment(payment.id, SUCCEEDED, payment.amount, payment.confirmation_url)
         return payment

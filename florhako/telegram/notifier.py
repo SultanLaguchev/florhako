@@ -40,6 +40,15 @@ class TelegramNotifier:
             text += f"\n\n⚠️ {warning}"
         await self._send(self.florist_chat_id, text)
 
+    async def order_canceled(self, order: Order, reason: str) -> None:
+        await self._send(order.chat_id,
+                         f"Заказ №{order.id} отменён: {reason}. Цветы вернулись на витрину — если букет "
+                         "ещё нужен, напишите, соберу заново и пришлю новую ссылку на оплату.")
+        await self._send(self.florist_chat_id, f"🚫 Заказ №{order.id} отменён ({reason}), цветы вернулись на склад.")
+
+    async def florist_alert(self, text: str) -> None:
+        await self._send(self.florist_chat_id, text)
+
     async def refund_requested(self, order: Order) -> None:
         await self._send(self.florist_chat_id,
                          f"↩️ Запрос на возврат\nПричина: {order.refund_reason}\n\n{order_card(order)}",

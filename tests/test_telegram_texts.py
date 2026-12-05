@@ -72,3 +72,13 @@ async def test_notifier_survives_blocked_customer(shop):
     bot = FakeBot(fail_for=5)
     await TelegramNotifier(bot, 100).order_paid(order)
     assert [c for c, *_ in bot.sent] == [100]
+
+
+async def test_cancel_and_alert_messages(shop):
+    order = await _order(shop)
+    bot = FakeBot()
+    n = TelegramNotifier(bot, 100)
+    await n.order_canceled(order, "не оплачен за 30 мин")
+    await n.florist_alert("Заканчивается: Пион")
+    assert [c for c, *_ in bot.sent] == [5, 100, 100]
+    assert "соберу заново" in bot.sent[0][1] and bot.sent[2][1] == "Заканчивается: Пион"

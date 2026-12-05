@@ -141,14 +141,15 @@ class OrderRepository:
 
     # ---------- создание и чтение ----------
     def create(self, chat_id: int, customer: str, bouquet: Bouquet, delivery: Delivery,
-               now: datetime | None = None) -> Order:
+               now: datetime | None = None, reserved: bool = False) -> Order:
+        """reserved=True — цветы уже отложены (списаны со склада) под этот заказ."""
         now = now or datetime.now()
         with closing(self._db()) as db, db:
             cur = db.execute(
-                "INSERT INTO orders (chat_id, customer, bouquet, total, delivery, status, created_at)"
-                " VALUES (?, ?, ?, ?, ?, ?, ?)",
+                "INSERT INTO orders (chat_id, customer, bouquet, total, delivery, status, created_at,"
+                " stock_deducted) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
                 (chat_id, customer, bouquet_to_json(bouquet), bouquet.total,
-                 json.dumps(asdict(delivery), ensure_ascii=False), AWAITING, now.isoformat()),
+                 json.dumps(asdict(delivery), ensure_ascii=False), AWAITING, now.isoformat(), int(reserved)),
             )
             order_id = cur.lastrowid
         return self.get(order_id)
@@ -162,6 +163,21 @@ class OrderRepository:
 
     def awaiting_payment(self) -> list[Order]:
         return self._query("SELECT * FROM orders WHERE status = ? AND payment_id IS NOT NULL", AWAITING)
+
+    def unpaid_older_than(self, moment: datetime) -> list[Order]:
+        return self._query("SELECT * FROM orders WHERE status = ? AND created_at < ?", AWAITING,
+                           moment.isoformat())
+
+    def by_payment_ids(self, payment_ids: list[str]) -> dict[str, Order]:
+        if not payment_ids:
+            return {}
+        marks = ",".join("?" * len(payment_ids))
+        found = self._query(f"SELECT * FROM orders WHERE payment_id IN ({marks})", *payment_ids)
+        return {o.payment_id: o for o in found}
+
+    def paid_since(self, since: datetime) -> list[Order]:
+        return self._query("SELECT * FROM orders WHERE paid_at >= ? AND status != ?", since.isoformat(),
+                           CANCELED)
 
     def recent(self, limit: int = 10) -> list[Order]:
         return self._query("SELECT * FROM orders ORDER BY id DESC LIMIT ?", limit)
@@ -179,6 +195,11 @@ class OrderRepository:
     def mark_stock_deducted(self, order_id: int) -> bool:
         return self._update("UPDATE orders SET stock_deducted = 1 WHERE id = ? AND stock_deducted = 0",
                             order_id) == 1
+
+    def release_reservation(self, order_id: int) -> bool:
+        """True — если этот вызов снял резерв (цветы нужно вернуть на склад ровно один раз)."""
+        return self._update("UPDATE orders SET stock_deducted = 0 WHERE id = ? AND stock_deducted = 1 "
+                            "AND status = ?", order_id, CANCELED) == 1
 
     def cancel(self, order_id: int) -> bool:
         return self._update("UPDATE orders SET status = ? WHERE id = ? AND status = ?",

@@ -72,6 +72,8 @@ class Settings:
     yookassa_secret_key: str = ""
     payment_poll_seconds: int = 15
     mock_autopay_seconds: int = 20
+    order_ttl_minutes: int = 30         # неоплаченный заказ отменяется, цветы возвращаются на склад
+    low_stock_threshold: int = 10       # предупреждать флориста, когда цветка осталось меньше
 
     @property
     def refunds_via_api(self) -> bool:
@@ -124,6 +126,8 @@ def settings_from_env(env: Mapping[str, str]) -> Settings:
         yookassa_secret_key=e.str("YOOKASSA_SECRET_KEY"),
         payment_poll_seconds=e.int("PAYMENT_POLL_SECONDS", 15),
         mock_autopay_seconds=e.int("MOCK_AUTOPAY_SECONDS", 20),
+        order_ttl_minutes=e.int("ORDER_TTL_MINUTES", 30),
+        low_stock_threshold=e.int("LOW_STOCK_THRESHOLD", 10),
     )
 
 

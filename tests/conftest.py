@@ -23,6 +23,12 @@ class RecordingNotifier:
     async def order_paid(self, order, warning=""):
         self.events.append(("paid", order.id, warning))
 
+    async def order_canceled(self, order, reason):
+        self.events.append(("canceled", order.id, reason))
+
+    async def florist_alert(self, text):
+        self.events.append(("alert", text))
+
     async def refund_requested(self, order):
         self.events.append(("refund_requested", order.id))
 

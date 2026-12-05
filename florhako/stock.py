@@ -138,6 +138,16 @@ class StockRepository:
             items[item_id] = replace(items[item_id], qty=items[item_id].qty - qty)
         self.save(items.values())
 
+    def give_back(self, quantities: Mapping[str, int]) -> list[str]:
+        """Вернуть на склад отложенные цветы (заказ не оплачен). Возвращает id, которых уже нет."""
+        items = {i.id: i for i in self.all()}
+        lost = [k for k in quantities if k not in items]
+        for item_id, qty in quantities.items():
+            if item_id in items:
+                items[item_id] = replace(items[item_id], qty=items[item_id].qty + qty)
+        self.save(items.values())
+        return lost
+
     def restock(self, item_id: str, qty: int, today: date, price: int | None = None) -> StockItem:
         """Приход новой партии. Если старый остаток ещё есть, новая партия — отдельная строка
         (у неё своя дата поставки и свой срок жизни), иначе обновляем позицию на месте."""
