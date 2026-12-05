@@ -1,0 +1,118 @@
+"""Клиент MCP-сервера ЮKassa (https://mcp.yookassa.ru).
+
+- транспорт Streamable HTTP, авторизация `Authorization: Bearer <MCP-токен>`;
+  токен выпускается в ЛК ЮKassa: Интеграция → Доступы к магазину → Токены для MCP-сервера;
+- используем инструменты create_payment, get_payment, get_payments, get_refunds;
+- возвраты через MCP не создаются — для них refunds.py (REST API).
+
+На каждый вызов открывается своя MCP-сессия: проще и надёжнее при обрывах связи.
+"""
+
+from __future__ import annotations
+
+import json
+import logging
+from contextlib import asynccontextmanager
+from datetime import datetime, timezone
+from typing import Any, AsyncIterator
+
+import httpx2
+from mcp import Client
+from mcp.client.streamable_http import streamable_http_client
+
+from florhako.payments.base import PENDING, Payment, PaymentError, rub
+
+log = logging.getLogger(__name__)
+
+
+def iso_utc(dt: datetime) -> str:
+    """2026-12-05T09:00:00.000Z — формат дат в фильтрах ЮKassa."""
+    if dt.tzinfo is None:
+        dt = dt.astimezone()
+    return dt.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.000Z")
+
+
+def _flatten(error: BaseException) -> list[BaseException]:
+    if isinstance(error, BaseExceptionGroup):
+        return [leaf for inner in error.exceptions for leaf in _flatten(inner)]
+    return [error]
+
+
+def parse_payment(data: dict[str, Any]) -> Payment:
+    try:
+        pid = data["id"]
+    except (KeyError, TypeError) as e:
+        raise PaymentError(f"Неожиданный ответ ЮKassa: {data!r:.300}") from e
+    confirmation = data.get("confirmation") or {}
+    return Payment(
+        id=pid,
+        status=data.get("status", PENDING),
+        amount=(data.get("amount") or {}).get("value", ""),
+        confirmation_url=data.get("confirmation_url") or confirmation.get("confirmation_url"),
+    )
+
+
+class YooKassaMCP:
+    name = "mcp"
+
+    def __init__(self, url: str, token: str, *, server: Any = None, timeout: float = 60):
+        """server — только для тестов: локальный MCP-сервер вместо URL."""
+        self.url = url
+        self.token = token
+        self.timeout = timeout
+        self._server = server
+
+    @asynccontextmanager
+    async def _session(self) -> AsyncIterator[Client]:
+        if self._server is not None:
+            async with Client(self._server) as client:
+                yield client
+            return
+        try:
+            async with httpx2.AsyncClient(headers={"Authorization": f"Bearer {self.token}"},
+                                          timeout=httpx2.Timeout(30.0, read=self.timeout)) as http:
+                async with Client(streamable_http_client(self.url, http_client=http)) as client:
+                    yield client
+        except BaseExceptionGroup as group:
+            reasons = "; ".join(str(e) for e in _flatten(group))
+            raise PaymentError(f"MCP ЮKassa недоступен: {reasons}") from group
+
+    async def call(self, tool: str, arguments: dict[str, Any]) -> dict[str, Any]:
+        log.info("MCP → %s %s", tool, arguments)
+        async with self._session() as client:
+            result = await client.call_tool(tool, arguments)
+        text = "\n".join(getattr(part, "text", "") for part in result.content)
+        if result.is_error:
+            raise PaymentError(f"{tool}: {text or 'ошибка MCP-сервера'}")
+        data = result.structured_content
+        if data is None:
+            try:
+                data = json.loads(text) if text else {}
+            except json.JSONDecodeError:
+                data = {"text": text}
+        log.info("MCP ← %s %.500s", tool, data)
+        return data
+
+    async def check(self) -> list[str]:
+        """tools/list — какие инструменты доступны магазину (заодно проверка токена)."""
+        async with self._session() as client:
+            tools = await client.list_tools()
+        return [t.name for t in tools.tools]
+
+    async def create_payment(self, amount: int, description: str) -> Payment:
+        data = await self.call("create_payment", {
+            "amount": {"value": rub(amount), "currency": "RUB"},
+            "description": description[:128],
+        })
+        return parse_payment(data)
+
+    async def get_payment(self, payment_id: str) -> Payment:
+        return parse_payment(await self.call("get_payment", {"id": payment_id}))
+
+    async def list_payments(self, since: datetime, limit: int = 50) -> list[dict[str, Any]]:
+        data = await self.call("get_payments", {"created_at_gte": iso_utc(since), "limit": min(limit, 100)})
+        return data.get("items", [])
+
+    async def list_refunds(self, since: datetime, limit: int = 50) -> list[dict[str, Any]]:
+        data = await self.call("get_refunds", {"created_at_gte": iso_utc(since), "limit": min(limit, 100)})
+        return data.get("items", [])
