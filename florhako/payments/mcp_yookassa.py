@@ -2,8 +2,9 @@
 
 - транспорт Streamable HTTP, авторизация `Authorization: Bearer <MCP-токен>`;
   токен выпускается в ЛК ЮKassa: Интеграция → Доступы к магазину → Токены для MCP-сервера;
-- используем инструменты create_payment, get_payment, get_payments, get_refunds;
-- возвраты через MCP не создаются — для них refunds.py (REST API).
+- используем инструменты create_payment, get_payment, get_payments, get_refunds, get_refund;
+- возвраты через MCP не создаются (tools/list на 05.12.2026: нет create_refund и чеков) —
+  создаём их по REST (refunds.py), а статус проверяем через MCP get_refund.
 
 На каждый вызов открывается своя MCP-сессия: проще и надёжнее при обрывах связи.
 """
@@ -112,6 +113,10 @@ class YooKassaMCP:
     async def list_payments(self, since: datetime, limit: int = 50) -> list[dict[str, Any]]:
         data = await self.call("get_payments", {"created_at_gte": iso_utc(since), "limit": min(limit, 100)})
         return data.get("items", [])
+
+    async def get_refund(self, refund_id: str) -> dict[str, Any]:
+        """Статус возврата через MCP (сам возврат создаётся по REST — MCP этого не умеет)."""
+        return await self.call("get_refund", {"id": refund_id})
 
     async def list_refunds(self, since: datetime, limit: int = 50) -> list[dict[str, Any]]:
         data = await self.call("get_refunds", {"created_at_gte": iso_utc(since), "limit": min(limit, 100)})

@@ -149,9 +149,10 @@ class ShopService:
         automatic, note = False, ""
         if approve and order.status == "refund_requested":
             if self.refunds and order.payment_id:
-                await self.refunds.refund(order.payment_id, order.total, order.refund_reason or "возврат",
-                                          idempotence_key=f"florhako-refund-{order.id}")
-                automatic, note = True, "Деньги возвращены через API ЮKassa."
+                refund = await self.refunds.refund(order.payment_id, order.total, order.refund_reason or "возврат",
+                                                   idempotence_key=f"florhako-refund-{order.id}")
+                automatic, note = True, "Возврат создан через API ЮKassa."
+                note += await self._refund_status_via_mcp(refund.get("id"))
             else:
                 note = "Автовозврат не настроен: верните деньги в личном кабинете ЮKassa (Платежи → Возврат)."
         if not self.orders.resolve_refund(order_id, approve):
@@ -159,6 +160,17 @@ class ShopService:
         order = self.orders.get(order_id)
         await self.notifier.refund_resolved(order, approve, note)
         return RefundOutcome(order, approve, automatic, note)
+
+    async def _refund_status_via_mcp(self, refund_id: str | None) -> str:
+        """Подтверждаем возврат через MCP get_refund: так флорист видит статус из ЮKassa."""
+        if not refund_id:
+            return ""
+        try:
+            data = await self.gateway.get_refund(refund_id)
+        except PaymentError as e:
+            log.warning("MCP get_refund %s: %s", refund_id, e)
+            return ""
+        return f" Статус в ЮKassa (MCP get_refund): {data.get('status', 'неизвестен')}."
 
     def stock_items(self) -> list[StockItem]:
         return sorted(self.stock.available(self.today), key=lambda i: (i.category, i.name, i.stem_cm))

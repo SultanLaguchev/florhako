@@ -35,6 +35,10 @@ def fake_yookassa() -> tuple[MCPServer, dict]:
         return {"items": [{"id": "p1", "status": "succeeded"}], "next_cursor": None}
 
     @srv.tool()
+    def get_refund(id: str) -> dict:
+        return {"id": id, "status": "succeeded", "payment_id": "p1"}
+
+    @srv.tool()
     def get_refunds(created_at_gte: str, limit: int = 50) -> dict:
         return {"items": [{"id": "r1", "payment_id": "p1"}]}
 
@@ -70,6 +74,7 @@ async def test_mcp_lists_and_tools():
     assert (await gw.list_payments(since, limit=500))[0]["id"] == "p1"
     assert calls["get_payments"] == {"created_at_gte": "2026-12-01T00:00:00.000Z", "limit": 100}
     assert (await gw.list_refunds(since))[0]["id"] == "r1"
+    assert (await gw.get_refund("r1"))["status"] == "succeeded"
 
 
 async def test_mcp_tool_error_becomes_payment_error():

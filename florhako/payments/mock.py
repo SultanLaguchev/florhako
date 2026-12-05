@@ -42,5 +42,8 @@ class MockGateway:
             result.append({"id": p.id, "status": p.status, "amount": {"value": p.amount, "currency": "RUB"}})
         return result
 
+    async def get_refund(self, refund_id: str) -> dict[str, Any]:
+        return {"id": refund_id, "status": "succeeded"}
+
     async def list_refunds(self, since: datetime, limit: int = 50) -> list[dict[str, Any]]:
         return []

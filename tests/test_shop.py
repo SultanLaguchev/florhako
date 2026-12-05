@@ -88,6 +88,7 @@ async def test_refund_via_rest_api(shop, clock):
     await shop.request_refund(1, order.id, "брак")
     outcome = await shop.resolve_refund(order.id, approve=True)
     assert outcome.automatic and calls == [f"florhako-refund-{order.id}"]
+    assert "MCP get_refund): succeeded" in outcome.note
 
 
 async def test_florist_tools(shop, clock):
