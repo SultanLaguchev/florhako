@@ -30,7 +30,7 @@ def build_router(ctl: BotController) -> Router:
     async def as_florist(message: Message) -> None:
         await message.answer(ctl.switch_role(message.chat.id, FLORIST))
 
-    @router.message(Command("stock", "expiring", "report"))
+    @router.message(Command("stock", "expiring", "report", "mcp_log"))
     async def florist_command(message: Message, command: CommandObject) -> None:
         await message.answer(ctl.florist_command(message.chat.id, command.command, command.args or ""))
 

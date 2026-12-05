@@ -13,7 +13,9 @@ __all__ = ["Payment", "PaymentError", "PaymentGateway", "RefundNotAvailable", "Y
 def build_gateway(settings: Settings) -> PaymentGateway:
     if settings.payments_backend == "mcp":
         from florhako.payments.mcp_yookassa import YooKassaMCP
-        return YooKassaMCP(settings.yookassa_mcp_url, settings.yookassa_mcp_token)
+        from florhako.payments.journal import MCPJournal
+        return YooKassaMCP(settings.yookassa_mcp_url, settings.yookassa_mcp_token,
+                           journal=MCPJournal(settings.db_file))
     from florhako.payments.mock import MockGateway
     return MockGateway(settings.mock_autopay_seconds)
 

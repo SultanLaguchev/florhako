@@ -88,6 +88,11 @@ class BotController:
             return texts.sales_report(self.shop.sales_report(days), days)
         if command == "orders":
             return texts.orders_list(self.shop.orders.recent(15))
+        if command == "mcp_log":
+            journal = getattr(self.shop.gateway, "journal", None)
+            if journal is None:
+                return "Журнал ведётся только при PAYMENTS_BACKEND=mcp."
+            return texts.mcp_log(journal.recent(15), journal.stats())
         return "Не знаю такой команды."
 
     def customer_orders(self, chat_id: int) -> str:

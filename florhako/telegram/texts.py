@@ -6,6 +6,7 @@ from datetime import date
 
 from florhako.agent.tools import STATUS_RU, money
 from florhako.orders import Order, SalesReport
+from florhako.payments.journal import MCPCall
 from florhako.stock import StockItem
 
 WELCOME = (
@@ -18,7 +19,7 @@ WELCOME = (
 FLORIST_HELP = (
     "Это чат флориста {shop}. Сюда приходят оплаченные заказы и запросы на возврат.\n\n"
     "/stock — остатки\n/expiring — что скоро завянет\n/report — продажи за неделю (/report 30 — за месяц)\n"
-    "/orders — последние заказы\n/as_customer — поговорить с ботом как клиент\n/as_florist — вернуться\n\n"
+    "/orders — последние заказы\n/mcp_log — журнал вызовов MCP ЮKassa\n/as_customer — поговорить с ботом как клиент\n/as_florist — вернуться\n\n"
     "Можно и текстом: «привезли 50 красных роз 60 см по 350», «покажи платежи в ЮKassa за 3 дня»."
 )
 
@@ -77,3 +78,15 @@ def orders_list(orders: list[Order]) -> str:
         return "Заказов пока нет."
     return "\n".join(f"№{o.id} · {o.created_at:%d.%m %H:%M} · {money(o.total)} · "
                      f"{STATUS_RU.get(o.status, o.status)}" for o in orders)
+
+
+def mcp_log(calls: list[MCPCall], stats: dict[str, int]) -> str:
+    if not calls:
+        return "Вызовов MCP ЮKassa пока не было."
+    rows = ["🔌 Последние вызовы MCP ЮKassa:"]
+    for c in calls:
+        mark = "✅" if c.ok else "❌"
+        rows.append(f"{mark} {c.at:%H:%M:%S} {c.tool} · {c.duration_ms} мс · {c.summary}")
+    rows.append("")
+    rows.append("Всего: " + ", ".join(f"{tool} — {n}" for tool, n in stats.items()))
+    return "\n".join(rows)

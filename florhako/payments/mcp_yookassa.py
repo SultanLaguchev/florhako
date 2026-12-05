@@ -11,8 +11,10 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
 import logging
+import time
 from contextlib import asynccontextmanager
 from datetime import datetime, timezone
 from typing import Any, AsyncIterator
@@ -22,6 +24,7 @@ from mcp import Client
 from mcp.client.streamable_http import streamable_http_client
 
 from florhako.payments.base import PENDING, Payment, PaymentError, rub
+from florhako.payments.journal import MCPJournal, summarize
 
 log = logging.getLogger(__name__)
 
@@ -56,11 +59,15 @@ def parse_payment(data: dict[str, Any]) -> Payment:
 class YooKassaMCP:
     name = "mcp"
 
-    def __init__(self, url: str, token: str, *, server: Any = None, timeout: float = 60):
+    def __init__(self, url: str, token: str, *, server: Any = None, timeout: float = 60,
+                 journal: MCPJournal | None = None, retries: int = 2, retry_delay: float = 1.0):
         """server — только для тестов: локальный MCP-сервер вместо URL."""
         self.url = url
         self.token = token
         self.timeout = timeout
+        self.journal = journal
+        self.retries = retries
+        self.retry_delay = retry_delay
         self._server = server
 
     @asynccontextmanager
@@ -79,6 +86,24 @@ class YooKassaMCP:
             raise PaymentError(f"MCP ЮKassa недоступен: {reasons}") from group
 
     async def call(self, tool: str, arguments: dict[str, Any]) -> dict[str, Any]:
+        """Вызвать инструмент. Читающие инструменты (get_*) повторяем при сбое сети;
+        create_payment не повторяем — у MCP нет ключа идемпотентности, можно создать два платежа."""
+        attempts = self.retries + 1 if tool.startswith("get") else 1
+        for attempt in range(1, attempts + 1):
+            started = time.monotonic()
+            try:
+                data = await self._call_once(tool, arguments)
+            except PaymentError as e:
+                self._journal(tool, arguments, False, started, f"error={e}")
+                if attempt == attempts or "MCP ЮKassa недоступен" not in str(e):
+                    raise
+                await asyncio.sleep(self.retry_delay * attempt)
+                continue
+            self._journal(tool, arguments, True, started, summarize(data))
+            return data
+        raise AssertionError("unreachable")
+
+    async def _call_once(self, tool: str, arguments: dict[str, Any]) -> dict[str, Any]:
         log.info("MCP → %s %s", tool, arguments)
         async with self._session() as client:
             result = await client.call_tool(tool, arguments)
@@ -91,8 +116,16 @@ class YooKassaMCP:
                 data = json.loads(text) if text else {}
             except json.JSONDecodeError:
                 data = {"text": text}
-        log.info("MCP ← %s %.500s", tool, data)
+        log.info("MCP ← %s %s", tool, summarize(data))
         return data
+
+    def _journal(self, tool: str, arguments: dict, ok: bool, started: float, summary: str) -> None:
+        if self.journal is None:
+            return
+        try:
+            self.journal.record(tool, arguments, ok, int((time.monotonic() - started) * 1000), summary)
+        except Exception as e:  # журнал не должен ломать оплату
+            log.warning("Не удалось записать журнал MCP: %s", e)
 
     async def check(self) -> list[str]:
         """tools/list — какие инструменты доступны магазину (заодно проверка токена)."""

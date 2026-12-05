@@ -123,3 +123,38 @@ def test_factories():
     assert build_gateway(settings_from_env({"PAYMENTS_BACKEND": "mcp", "YOOKASSA_MCP_TOKEN": "t"})).name == "mcp"
     assert build_refunds(settings_from_env({})) is None
     assert build_refunds(settings_from_env({"YOOKASSA_SHOP_ID": "1", "YOOKASSA_SECRET_KEY": "k"})) is not None
+
+
+async def test_mcp_calls_are_journaled_and_reads_retried(tmp_path):
+    from florhako.payments.journal import MCPJournal
+    from florhako.telegram.texts import mcp_log
+
+    srv, _ = fake_yookassa()
+    journal = MCPJournal(tmp_path / "j.sqlite3")
+    gw = YooKassaMCP("unused", "unused", server=srv, journal=journal, retry_delay=0)
+    p = await gw.create_payment(1500, "Заказ №1")
+    await gw.get_payment(p.id)
+    with pytest.raises(PaymentError):
+        await gw.get_payment("missing")  # ошибка инструмента — не сетевой сбой, без повторов
+    calls = journal.recent()
+    assert [c.tool for c in calls] == ["get_payment", "get_payment", "create_payment"]
+    assert calls[0].ok is False and calls[2].summary.startswith("id=2f4b-1, status=pending, amount=1500.00")
+    assert journal.stats() == {"get_payment": 2, "create_payment": 1}
+    text = mcp_log(calls, journal.stats())
+    assert "✅" in text and "❌" in text and "create_payment — 1" in text
+
+
+async def test_network_errors_retry_reads_only(monkeypatch):
+    gw = YooKassaMCP("unused", "unused", retry_delay=0)
+    attempts = []
+
+    async def flaky(tool, args):
+        attempts.append(tool)
+        raise PaymentError("MCP ЮKassa недоступен: timeout")
+
+    monkeypatch.setattr(gw, "_call_once", flaky)
+    with pytest.raises(PaymentError):
+        await gw.get_payment("x")
+    with pytest.raises(PaymentError):
+        await gw.create_payment(100, "x")
+    assert attempts == ["get_payment"] * 3 + ["create_payment"]
