@@ -17,7 +17,7 @@ from florhako.composer import Bouquet, ComposeRequest
 from florhako.images import ImageGenerator
 from florhako.orders import Delivery, Order
 from florhako.payments import PaymentError
-from florhako.shop import ShopError, ShopService
+from florhako.shop import OutOfStock, ShopError, ShopService
 
 log = logging.getLogger(__name__)
 
@@ -149,11 +149,21 @@ class Toolbox:
         req = ComposeRequest(budget=int(budget), colors=tuple(colors), exclude=tuple(exclude),
                              include=tuple(include), occasion=occasion, preferred_stem_cm=preferred_stem_cm,
                              min_stem_cm=min_stem_cm, max_stem_cm=max_stem_cm)
+        return await self._offer(ctx, req)
+
+    async def _offer(self, ctx: ToolContext, req: ComposeRequest) -> dict[str, Any]:
+        """Собрать варианты, отправить клиенту фото и вернуть нейросети короткую сводку."""
         result = self.shop.compose(req)
         if not result.bouquets:
             if result.min_price:
-                return {"options": [], "message": f"Самый скромный букет из наличия стоит от {money(result.min_price)}"}
-            return {"options": [], "message": "Под эти пожелания в наличии ничего не нашлось"}
+                return {"options": [], "budget_too_small": True, "min_price": result.min_price,
+                        "message": f"Из наличия самый скромный букет стоит от {money(result.min_price)}. "
+                                   "Предложи клиенту этот бюджет или подарок поменьше."}
+            relaxed = bool(req.colors or req.include or req.min_stem_cm or req.max_stem_cm)
+            return {"options": [], "nothing_matches": True,
+                    "message": "Под эти пожелания в наличии ничего нет"
+                               + (" — предложи убрать ограничения по цвету, длине или составу" if relaxed else "")}
+        ctx.session.last_request = req
         ctx.session.options = {n: b for n, b in enumerate(result.bouquets, 1)}
         images = await self.images.generate_many(result.bouquets)
         for (n, b), img in zip(ctx.session.options.items(), images):
@@ -175,8 +185,16 @@ class Toolbox:
         if bouquet is None:
             return {"error": "такого варианта нет — сначала подбери букеты через compose_bouquet"}
         delivery = Delivery(address, when, recipient, phone, card_text)
-        order, payment = await self.shop.place_order(ctx.session.chat_id, ctx.session.customer_name,
-                                                     bouquet, delivery)
+        try:
+            order, payment = await self.shop.place_order(ctx.session.chat_id, ctx.session.customer_name,
+                                                         bouquet, delivery)
+        except OutOfStock as e:
+            # пока клиент выбирал, цветы купили — сразу пересобираем и показываем новые варианты
+            reoffer = await self._offer(ctx, ctx.session.last_request or ComposeRequest(bouquet.total))
+            return {"error": str(e), "sold_out": e.labels, "reoffered": bool(reoffer.get("options")),
+                    "new_options": reoffer.get("options", []),
+                    "message": "Извинись, скажи что именно раскупили, и предложи выбрать из новых вариантов. "
+                               "Данные доставки уже известны — переспрашивать не нужно."}
         if payment.confirmation_url:
             ctx.outbox.append(PaymentOut(order.id, payment.confirmation_url, order.total))
         return {"order_id": order.id, "total": order.total, "payment_button_sent": True}
@@ -185,7 +203,13 @@ class Toolbox:
         order = self.shop.orders.get(int(order_id))
         if order is None or order.chat_id != ctx.session.chat_id:
             return {"error": f"заказа №{order_id} нет в этом чате"}
-        return order_brief(await self.shop.check_payment(order.id))
+        brief = order_brief(await self.shop.check_payment(order.id))
+        if brief["status"] == STATUS_RU["canceled"]:
+            brief["message"] = ("Платёж отменён или истёк, цветы вернулись на витрину. Предложи оформить заново: "
+                                "вызови create_payment с тем же вариантом, если он ещё в списке.")
+        elif brief["status"] == STATUS_RU["awaiting_payment"]:
+            brief["message"] = "Оплата ещё не поступила. Попроси подождать минуту: бот проверит сам и пришлёт чек."
+        return brief
 
     async def my_orders(self, ctx: ToolContext) -> dict[str, Any]:
         return {"orders": [order_brief(o) for o in self.shop.customer_orders(ctx.session.chat_id)]}

@@ -64,3 +64,38 @@ async def test_florist_tools(toolbox):
 async def test_bad_arguments_do_not_crash(toolbox):
     assert "error" in await toolbox.execute("compose_bouquet", {}, ctx())
     assert "error" in await toolbox.execute("nope", {}, ctx())
+
+
+async def test_sold_out_between_offer_and_payment_reoffers(toolbox):
+    c = ctx(chat_id=8)
+    await toolbox.execute("compose_bouquet", {"budget": 5000}, c)
+    first = c.session.options[1]
+    line = first.lines[0]
+    have = toolbox.shop.stock.get(line.item_id).qty
+    toolbox.shop.stock.deduct({line.item_id: have - 1})  # кто-то купил почти всё
+    c.outbox.clear()
+    res = await toolbox.execute("create_payment", {"option": 1, "address": "самовывоз"}, c)
+    assert res["sold_out"] == [line.label] and res["reoffered"] and res["new_options"]
+    assert len([x for x in c.outbox if isinstance(x, PhotoOut)]) == len(res["new_options"])
+    assert all(l.item_id != line.item_id or l.qty <= 1 for b in c.session.options.values() for l in b.lines)
+    assert not [x for x in c.outbox if isinstance(x, PaymentOut)]
+
+
+async def test_canceled_payment_status_message(toolbox):
+    c = ctx(chat_id=9)
+    await toolbox.execute("compose_bouquet", {"budget": 5000}, c)
+    res = await toolbox.execute("create_payment", {"option": 1}, c)
+    pay = [x for x in c.outbox if isinstance(x, PaymentOut)][0]
+    toolbox.shop.gateway.cancel(toolbox.shop.orders.get(pay.order_id).payment_id)
+    status = await toolbox.execute("check_payment_status", {"order_id": res["order_id"]}, c)
+    assert status["status"] == "отменён" and "оформить заново" in status["message"]
+    again = await toolbox.execute("create_payment", {"option": 1}, c)   # вариант ещё доступен
+    assert again["order_id"] != res["order_id"]
+
+
+async def test_budget_too_small_and_nothing_matches(toolbox):
+    small = await toolbox.execute("compose_bouquet", {"budget": 500}, ctx())
+    assert small["budget_too_small"] and small["min_price"] == 920
+    none = await toolbox.execute("compose_bouquet", {"budget": 5000, "include": ["орхидеи"],
+                                                     "colors": ["чёрный"]}, ctx())
+    assert none.get("nothing_matches") or none["options"]

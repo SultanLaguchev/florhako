@@ -5,7 +5,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from typing import Any
 
-from florhako.composer import Bouquet
+from florhako.composer import Bouquet, ComposeRequest
 
 CUSTOMER = "customer"
 FLORIST = "florist"
@@ -32,10 +32,12 @@ class Session:
     customer_name: str = ""
     history: list[dict[str, Any]] = field(default_factory=list)
     options: dict[int, Bouquet] = field(default_factory=dict)   # «вариант 2» → букет
+    last_request: ComposeRequest | None = None                   # чтобы пересобрать, если цветы раскупили
 
     def reset(self) -> None:
         self.history.clear()
         self.options.clear()
+        self.last_request = None
 
     def trim(self) -> None:
         """Оставляем последние сообщения, но не начинаем историю с ответа инструмента."""
