@@ -56,3 +56,10 @@ def shop(tmp_path, clock, notifier) -> ShopService:
     return ShopService(settings, stock, OrderRepository(settings.db_file),
                        MockGateway(autopay_seconds=20, clock=clock), notifier=notifier,
                        today=lambda: TODAY)
+
+
+@pytest.fixture
+def toolbox(shop):
+    from florhako.agent import Toolbox
+    from florhako.images import ImageGenerator
+    return Toolbox(shop, ImageGenerator("placeholder"))
