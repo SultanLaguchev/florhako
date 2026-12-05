@@ -19,6 +19,9 @@ dev = ["pytest>=8", "pytest-asyncio>=0.23"]
 [tool.setuptools.packages.find]
 include = ["florhako*"]
 
+[tool.setuptools.package-data]
+florhako = ["assets/*.jpg"]
+
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 asyncio_mode = "auto"

@@ -16,6 +16,8 @@ import base64
 import io
 import logging
 from dataclasses import dataclass
+from functools import lru_cache
+from pathlib import Path
 
 import httpx
 from openai import AsyncOpenAI
@@ -24,6 +26,10 @@ from PIL import Image, ImageDraw, ImageFont
 from florhako.composer import Bouquet
 
 log = logging.getLogger(__name__)
+
+ASSETS = Path(__file__).parent / "assets"
+AVATAR = ASSETS / "avatar.jpg"      # круглый значок без текста — водяной знак и аватар бота
+LOGO_FULL = ASSETS / "logo_full.jpg"
 
 _FONT_PATHS = ("/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf", "DejaVuSans.ttf", "arial.ttf")
 
@@ -83,10 +89,42 @@ def placeholder(bouquet: Bouquet, size: int = 768) -> BouquetImage:
     return BouquetImage(buf.getvalue(), "placeholder")
 
 
+@lru_cache(maxsize=4)
+def _badge(path: str, size: int) -> Image.Image:
+    """Круглый значок логотипа нужного размера: всё за пределами круга прозрачное."""
+    logo = Image.open(path).convert("RGBA").resize((size, size), Image.LANCZOS)
+    mask = Image.new("L", (size * 4, size * 4), 0)
+    ImageDraw.Draw(mask).ellipse((0, 0, size * 4 - 1, size * 4 - 1), fill=255)  # 4x — сглаженный край
+    logo.putalpha(mask.resize((size, size), Image.LANCZOS))
+    return logo
+
+
+def watermark(data: bytes, badge_path: Path = AVATAR, share: float = 0.13, opacity: float = 0.8) -> bytes:
+    """Полупрозрачный значок FlorHako в правом нижнем углу (≈13% ширины). Возвращает JPEG.
+
+    Если картинку или логотип не удалось открыть — отдаём исходник: фото важнее знака.
+    """
+    try:
+        img = Image.open(io.BytesIO(data)).convert("RGB")
+        size = max(24, int(img.width * share))
+        badge = _badge(str(badge_path), size).copy()
+        badge.putalpha(badge.getchannel("A").point(lambda a: int(a * opacity)))
+        margin = max(8, img.width // 40)
+        img.paste(badge, (img.width - size - margin, img.height - size - margin), badge)
+        buf = io.BytesIO()
+        img.save(buf, format="JPEG", quality=90)
+        return buf.getvalue()
+    except Exception as e:
+        log.warning("Водяной знак не наложен (%s: %s)", type(e).__name__, e)
+        return data
+
+
 class ImageGenerator:
     def __init__(self, backend: str, *, api_key: str = "", base_url: str = "", model: str = "",
-                 size: str = "1024x1024", timeout: float = 90, client: AsyncOpenAI | None = None):
+                 size: str = "1024x1024", timeout: float = 90, client: AsyncOpenAI | None = None,
+                 badge: Path | None = AVATAR):
         self.backend = backend
+        self.badge = badge  # None — без водяного знака
         self.model = model
         self.size = size
         self.timeout = timeout
@@ -100,6 +138,13 @@ class ImageGenerator:
         return self.client is not None and bool(self.model)
 
     async def generate(self, bouquet: Bouquet) -> BouquetImage:
+        """Фото букета с водяным знаком магазина — так отправляется каждое фото букета."""
+        image = await self._raw(bouquet)
+        if self.badge is None:
+            return image
+        return BouquetImage(await asyncio.to_thread(watermark, image.data, self.badge), image.source)
+
+    async def _raw(self, bouquet: Bouquet) -> BouquetImage:
         if not self.enabled:
             return placeholder(bouquet)
         try:
