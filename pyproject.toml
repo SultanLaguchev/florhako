@@ -10,6 +10,7 @@ dependencies = [
     "httpx>=0.27",
     "httpx2>=2.0",          # HTTP-клиент, который использует mcp 2.x
     "python-dotenv>=1.0",
+    "Pillow>=10",           # запасная картинка, если нейросеть недоступна
 ]
 
 [project.optional-dependencies]
