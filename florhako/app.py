@@ -20,6 +20,7 @@ from aiogram.types import BotCommand, BotCommandScopeChat, BotCommandScopeDefaul
 
 from florhako.config import Settings, load_settings
 from florhako.factory import build_app
+from florhako.images import ImageGenerator
 from florhako.jobs import background_tasks
 from florhako.shop import ShopService
 from florhako.telegram.controller import BotController
@@ -43,7 +44,8 @@ FLORIST_COMMANDS = [BotCommand(command="stock", description="Остатки"),
 
 
 async def run_supervised(dp: Dispatcher, bot: Bot, shop: ShopService, settings: Settings,
-                         watchdog_interval: float = 30, restart_delay: float = 5) -> None:
+                         watchdog_interval: float = 30, restart_delay: float = 5,
+                         images: ImageGenerator | None = None) -> None:
     """Polling + фоновые задачи. Если что-то упало или зависло — пауза и перезапуск."""
     while True:
         polling = asyncio.create_task(
@@ -51,7 +53,7 @@ async def run_supervised(dp: Dispatcher, bot: Bot, shop: ShopService, settings: 
         tasks = {
             polling,
             asyncio.create_task(PollingWatchdog(bot).guard(polling, watchdog_interval), name="watchdog"),
-            *background_tasks(shop),
+            *background_tasks(shop, images),
         }
         try:
             done, pending = await asyncio.wait(tasks, return_when=asyncio.FIRST_COMPLETED)
@@ -107,7 +109,7 @@ async def run(env_file: Path | None = None) -> None:
         log.error("MCP ЮKassa недоступен: %s — проверьте YOOKASSA_MCP_TOKEN", e)
     await setup_commands(bot, settings.florist_chat_id)
     try:
-        await run_supervised(dp, bot, app.shop, settings)
+        await run_supervised(dp, bot, app.shop, settings, images=app.images)
     finally:
         await bot.session.close()
 

@@ -134,8 +134,10 @@ async def test_florist_reconcile_tool(toolbox):
     from florhako.agent import Session, ToolContext
     r = await toolbox.execute("reconcile_payments", {"days": 1}, ToolContext(Session(1, "florist")))
     assert r["clean"] is True
-    alerts = await toolbox.execute("stock_alerts", {}, ToolContext(Session(1, "florist")))
+    ctx = ToolContext(Session(1, "florist"))
+    alerts = await toolbox.execute("stock_alerts", {}, ctx)
     assert alerts["alerts"] and "Букет дня" in alerts["bouquet_of_the_day"]
+    assert len(ctx.outbox) == 1 and "Букет дня" in ctx.outbox[0].caption  # с фото
 
 
 async def test_long_message_is_trimmed(shop):

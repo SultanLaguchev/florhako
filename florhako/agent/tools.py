@@ -289,8 +289,12 @@ class Toolbox:
 
     async def stock_alerts(self, ctx: ToolContext) -> dict[str, Any]:
         day = self.shop.bouquet_of_the_day()
+        if day:  # букет показываем фото, как клиенту
+            image = await self.images.generate(day)
+            ctx.outbox.append(PhotoOut(image.data, caption(1, day)))
         return {"alerts": self.shop.stock_alerts(),
-                "bouquet_of_the_day": caption(1, day) if day else None}
+                "bouquet_of_the_day": caption(1, day) if day else None,
+                "images_sent": bool(day)}
 
     async def yookassa_refunds(self, ctx: ToolContext, days: int = 7) -> dict[str, Any]:
         items = await self.shop.yookassa_refunds(int(days))

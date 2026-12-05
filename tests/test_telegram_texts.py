@@ -18,6 +18,11 @@ class FakeBot:
             raise RuntimeError("blocked by user")
         self.sent.append((chat_id, text, kw))
 
+    async def send_photo(self, chat_id, photo, caption=None, **kw):
+        if chat_id == self.fail_for:
+            raise RuntimeError("blocked by user")
+        self.sent.append((chat_id, caption, {"photo": photo, **kw}))
+
 
 async def _order(shop):
     b = shop.compose(ComposeRequest(5000)).bouquets[0]
@@ -82,3 +87,9 @@ async def test_cancel_and_alert_messages(shop):
     await n.florist_alert("Заканчивается: Пион")
     assert [c for c, *_ in bot.sent] == [5, 100, 100]
     assert "соберу заново" in bot.sent[0][1] and bot.sent[2][1] == "Заканчивается: Пион"
+
+
+async def test_florist_photo_with_caption():
+    bot = FakeBot()
+    await TelegramNotifier(bot, 100).florist_photo(b"img", "Букет дня")
+    assert bot.sent[0][0] == 100 and bot.sent[0][1] == "Букет дня" and "photo" in bot.sent[0][2]

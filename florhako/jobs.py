@@ -15,6 +15,7 @@ from datetime import date, datetime
 from typing import Awaitable, Callable
 
 from florhako.agent.tools import caption
+from florhako.images import ImageGenerator
 from florhako.shop import ShopService
 
 log = logging.getLogger(__name__)
@@ -36,8 +37,9 @@ async def periodic(name: str, interval: float, job: Callable[[], Awaitable[objec
 class StockWatcher:
     """Оповещения о складе без спама: каждое — не чаще раза в день."""
 
-    def __init__(self, shop: ShopService, digest_hour: int = 9):
+    def __init__(self, shop: ShopService, images: ImageGenerator | None = None, digest_hour: int = 9):
         self.shop = shop
+        self.images = images
         self.digest_hour = digest_hour
         self._sent: set[str] = set()
         self._day: date | None = None
@@ -52,13 +54,18 @@ class StockWatcher:
         if new:
             self._sent.update(new)
             messages.append("📦 Склад:\n" + "\n".join(f"• {a}" for a in new))
+            await self.shop.notifier.florist_alert(messages[-1])
         if now.hour >= self.digest_hour and self._digest_day != now.date():
             self._digest_day = now.date()
             day = self.shop.bouquet_of_the_day()
             if day:
-                messages.append("🌅 Букет дня сегодня — бот сам предлагает его клиентам первым:\n\n" + caption(1, day))
-        for text in messages:
-            await self.shop.notifier.florist_alert(text)
+                text = "🌅 Букет дня сегодня — бот сам предлагает его клиентам первым:\n\n" + caption(1, day)
+                messages.append(text)
+                if self.images is not None:  # букет показываем фото, как клиенту
+                    image = await self.images.generate(day)
+                    await self.shop.notifier.florist_photo(image.data, text)
+                else:
+                    await self.shop.notifier.florist_alert(text)
         return messages
 
 
@@ -72,9 +79,9 @@ async def reconcile_job(shop: ShopService) -> None:
         await shop.notifier.florist_alert("⚠️ Сверка с ЮKassa (MCP get_payments):\n" + "\n".join(lines))
 
 
-def background_tasks(shop: ShopService) -> list[asyncio.Task]:
+def background_tasks(shop: ShopService, images: ImageGenerator | None = None) -> list[asyncio.Task]:
     s = shop.settings
-    stock = StockWatcher(shop)
+    stock = StockWatcher(shop, images)
     return [
         asyncio.create_task(periodic("payments", s.payment_poll_seconds, shop.poll_pending), name="payments"),
         asyncio.create_task(periodic("expire", 60, shop.expire_unpaid), name="expire"),

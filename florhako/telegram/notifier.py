@@ -5,7 +5,7 @@ from __future__ import annotations
 import logging
 from typing import Any
 
-from aiogram.types import InlineKeyboardButton, InlineKeyboardMarkup
+from aiogram.types import BufferedInputFile, InlineKeyboardButton, InlineKeyboardMarkup
 
 from florhako.orders import Order
 from florhako.telegram.texts import order_card, receipt
@@ -48,6 +48,16 @@ class TelegramNotifier:
 
     async def florist_alert(self, text: str) -> None:
         await self._send(self.florist_chat_id, text)
+
+    async def florist_photo(self, image: bytes, caption: str) -> None:
+        if self.florist_chat_id is None:
+            return
+        try:
+            await self.bot.send_photo(self.florist_chat_id, BufferedInputFile(image, "bouquet.jpg"),
+                                      caption=caption[:1024])
+        except Exception as e:  # фото не ушло — отправим хотя бы текст
+            log.warning("Не удалось отправить фото флористу: %s", e)
+            await self._send(self.florist_chat_id, caption)
 
     async def refund_requested(self, order: Order) -> None:
         await self._send(self.florist_chat_id,

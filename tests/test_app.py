@@ -99,3 +99,12 @@ async def test_supervisor_restarts_crashed_polling(shop):
     with pytest.raises(asyncio.CancelledError):
         await task
     assert dp.starts == 3
+
+
+async def test_bouquet_of_the_day_goes_to_florist_with_photo(shop, notifier):
+    from florhako.images import ImageGenerator
+    await StockWatcher(shop, ImageGenerator("placeholder")).run_once(datetime(2026, 12, 5, 9, 30))
+    kinds = [e[0] for e in notifier.events]
+    assert kinds == ["alert", "photo"]
+    _, text, image = notifier.events[1]
+    assert "Букет дня" in text and image[:4] in (b"\x89PNG", b"\xff\xd8\xff\xe0", b"\xff\xd8\xff\xdb")

@@ -29,6 +29,9 @@ class RecordingNotifier:
     async def florist_alert(self, text):
         self.events.append(("alert", text))
 
+    async def florist_photo(self, image, caption):
+        self.events.append(("photo", caption, image))
+
     async def refund_requested(self, order):
         self.events.append(("refund_requested", order.id))
 
