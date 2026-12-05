@@ -44,13 +44,16 @@ STYLES = (
 )
 
 
+STEM_TIERS = (15, 21, 25, 35, 51, 75, 101)
+MAX_STEMS = STEM_TIERS[-1]
+
+
 def max_flowers(budget: int) -> int:
     """Эстетический потолок числа цветов для бюджета."""
-    for limit, flowers in ((6_000, 15), (10_000, 21), (15_000, 25), (22_000, 35),
-                           (35_000, 51), (50_000, 75)):
+    for limit, flowers in zip((6_000, 10_000, 15_000, 22_000, 35_000, 50_000), STEM_TIERS):
         if budget < limit:
             return flowers
-    return 101
+    return MAX_STEMS
 
 
 @dataclass(frozen=True)
@@ -89,27 +92,33 @@ class Composer:
 
     # ---------- подбор ----------
     def compose(self, req: ComposeRequest) -> ComposeResult:
-        result = ComposeResult()
         min_price = self.min_price()
         if min_price is None or req.budget < min_price:
-            result.min_price = min_price
-            return result
+            return ComposeResult(min_price=min_price)
 
+        # Если с обычным потолком стеблей бюджет не набрать (например, клиент просит только
+        # длинные белые цветы), поднимаем потолок до следующего «флористского» числа.
+        cap = max_flowers(req.budget)
+        while True:
+            result = self._compose(req, cap)
+            if not result.stock_limited or cap >= MAX_STEMS:
+                return result
+            cap = next(c for c in STEM_TIERS if c > cap)
+
+    def _compose(self, req: ComposeRequest, cap: int) -> ComposeResult:
+        result = ComposeResult()
         pool = self._filter(req)
         mourning = is_mourning(req.occasion)
         colors = expand_colors(list(req.colors) or (list(MOURNING_COLORS) if mourning else []))
-        cap = max_flowers(req.budget)
 
         used_focal: set[str] = set()
         seen: set[tuple] = set()
-        best_cost = 0
         for style in STYLES[-req.n_options:] if req.n_options < 3 else STYLES:
             target = int(req.budget * style.ratio)
             upper = min(req.budget, int(target * OVERSHOOT))
             plans = self._plans(pool, req, colors, style, target, upper, cap, mourning)
             if not plans:
                 continue
-            best_cost = max(best_cost, max(p.cost for p in plans))
             ranked = sorted(plans, key=lambda p: self._score(p, style, target, colors, used_focal))
             plan = next((p for p in ranked if self._signature(p) not in seen), None)
             if plan is None:
@@ -118,8 +127,9 @@ class Composer:
             used_focal.add(plan.focal.kind)
             result.bouquets.append(self._bouquet(plan, style))
 
-        # Сколько вообще можно собрать из наличия (для честного ответа клиенту)
-        if result.bouquets:
+        if not result.bouquets:
+            result.stock_limited = True
+        else:
             top = max(b.total for b in result.bouquets)
             if top < req.budget * MIN_FILL:
                 result.stock_limited = True

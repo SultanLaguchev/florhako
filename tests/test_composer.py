@@ -103,3 +103,13 @@ def test_words_match():
     assert not words_match("пионы", "Роза кустовая пионовидная")
     assert expand_colors(["нежные"]) >= {"белый", "розовый"}
     assert is_mourning("Траурный венок")
+
+
+def test_stem_cap_rises_when_only_long_light_flowers_requested(composer):
+    # «нежные, больше белого, подлиннее» на 20 000 ₽: с потолком 35 стеблей набиралось только 13 800 ₽
+    req = ComposeRequest(20_000, colors=("нежные", "белый"), exclude=("лилии",),
+                         preferred_stem_cm=70, min_stem_cm=60)
+    result = composer.compose(req)
+    assert not result.stock_limited
+    assert max(b.total for b in result.bouquets) >= 19_000
+    assert all(line.stem_cm >= 60 for b in result.bouquets for line in b.lines)
