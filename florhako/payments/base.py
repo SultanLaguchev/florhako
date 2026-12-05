@@ -35,6 +35,14 @@ class Payment:
         return self.status == CANCELED
 
 
+@dataclass(frozen=True)
+class CartItem:
+    """Строка корзины для счёта ЮKassa (create_invoice)."""
+    description: str
+    price: int        # ₽ за штуку
+    quantity: int
+
+
 def rub(amount: int) -> str:
     """Сумма в формате ЮKassa: целые рубли → «4890.00»."""
     if amount <= 0:
@@ -46,7 +54,8 @@ class PaymentGateway(Protocol):
     name: str
 
     async def check(self) -> list[str]: ...
-    async def create_payment(self, amount: int, description: str) -> Payment: ...
+    async def create_payment(self, amount: int, description: str,
+                             cart: list[CartItem] | None = None) -> Payment: ...
     async def get_payment(self, payment_id: str) -> Payment: ...
     async def list_payments(self, since: datetime, limit: int = 50) -> list[dict[str, Any]]: ...
     async def get_refund(self, refund_id: str) -> dict[str, Any]: ...

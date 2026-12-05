@@ -68,6 +68,7 @@ class Settings:
     payments_backend: str = "mock"
     yookassa_mcp_url: str = "https://mcp.yookassa.ru"
     yookassa_mcp_token: str = ""
+    yookassa_payment_mode: str = "payment"   # payment | invoice (счёт с корзиной, только боевой магазин)
     yookassa_shop_id: str = ""
     yookassa_secret_key: str = ""
     payment_poll_seconds: int = 15
@@ -93,6 +94,8 @@ class Settings:
             issues.append("PAYMENTS_BACKEND — mock или mcp")
         if self.payments_backend == "mcp" and not self.yookassa_mcp_token:
             issues.append("YOOKASSA_MCP_TOKEN — токен MCP-сервера ЮKassa")
+        if self.yookassa_payment_mode not in ("payment", "invoice"):
+            issues.append("YOOKASSA_PAYMENT_MODE — payment или invoice")
         if self.image_backend not in ("openai", "placeholder"):
             issues.append("IMAGE_BACKEND — openai или placeholder")
         return issues
@@ -122,6 +125,7 @@ def settings_from_env(env: Mapping[str, str]) -> Settings:
         payments_backend=e.str("PAYMENTS_BACKEND", "mock").lower(),
         yookassa_mcp_url=e.str("YOOKASSA_MCP_URL", "https://mcp.yookassa.ru"),
         yookassa_mcp_token=e.str("YOOKASSA_MCP_TOKEN"),
+        yookassa_payment_mode=e.str("YOOKASSA_PAYMENT_MODE", "payment").lower(),
         yookassa_shop_id=e.str("YOOKASSA_SHOP_ID"),
         yookassa_secret_key=e.str("YOOKASSA_SECRET_KEY"),
         payment_poll_seconds=e.int("PAYMENT_POLL_SECONDS", 15),

@@ -22,7 +22,7 @@ class MockGateway:
     async def check(self) -> list[str]:
         return ["create_payment", "get_payment"]
 
-    async def create_payment(self, amount: int, description: str) -> Payment:
+    async def create_payment(self, amount: int, description: str, cart=None) -> Payment:
         pid = str(uuid.uuid4())
         payment = Payment(pid, PENDING, rub(amount), f"https://example.com/demo-pay/{pid}")
         self._payments[pid] = (payment, self._clock())

@@ -90,7 +90,7 @@ async def test_expire_checks_payment_one_last_time(shop, clock, notifier):
 async def test_payment_creation_failure_releases_stock(shop, monkeypatch):
     before = {i.id: i.qty for i in shop.stock.all()}
 
-    async def down(amount, description):
+    async def down(amount, description, cart=None):
         raise PaymentError("MCP ЮKassa недоступен")
 
     monkeypatch.setattr(shop.gateway, "create_payment", down)
@@ -168,3 +168,9 @@ async def test_florist_tools(shop, clock):
     report = shop.sales_report(days=1)
     assert report.orders == 1 and report.revenue == order.total
     assert len(await shop.yookassa_payments()) == 1
+
+
+def test_cart_matches_bouquet_total(shop):
+    from florhako.shop import cart_of
+    for b in shop.compose(ComposeRequest(12_000)).bouquets:
+        assert sum(c.price * c.quantity for c in cart_of(b)) == b.total

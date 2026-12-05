@@ -3,10 +3,10 @@
 from __future__ import annotations
 
 from florhako.config import Settings
-from florhako.payments.base import Payment, PaymentError, PaymentGateway, RefundNotAvailable, rub
+from florhako.payments.base import CartItem, Payment, PaymentError, PaymentGateway, RefundNotAvailable, rub
 from florhako.payments.refunds import YooKassaRefunds
 
-__all__ = ["Payment", "PaymentError", "PaymentGateway", "RefundNotAvailable", "YooKassaRefunds",
+__all__ = ["CartItem", "Payment", "PaymentError", "PaymentGateway", "RefundNotAvailable", "YooKassaRefunds",
            "build_gateway", "build_refunds", "rub"]
 
 
@@ -15,7 +15,7 @@ def build_gateway(settings: Settings) -> PaymentGateway:
         from florhako.payments.mcp_yookassa import YooKassaMCP
         from florhako.payments.journal import MCPJournal
         return YooKassaMCP(settings.yookassa_mcp_url, settings.yookassa_mcp_token,
-                           journal=MCPJournal(settings.db_file))
+                           journal=MCPJournal(settings.db_file), mode=settings.yookassa_payment_mode)
     from florhako.payments.mock import MockGateway
     return MockGateway(settings.mock_autopay_seconds)
 

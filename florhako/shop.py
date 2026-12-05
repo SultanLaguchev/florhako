@@ -14,7 +14,7 @@ from typing import Any, Callable, Protocol
 from florhako.composer import Bouquet, Composer, ComposeRequest, ComposeResult
 from florhako.config import Settings
 from florhako.orders import AWAITING, PAID, Delivery, Order, OrderRepository, SalesReport
-from florhako.payments import Payment, PaymentError, PaymentGateway, YooKassaRefunds
+from florhako.payments import CartItem, Payment, PaymentError, PaymentGateway, YooKassaRefunds
 from florhako.stock import InsufficientStock, StockItem, StockRepository
 
 log = logging.getLogger(__name__)
@@ -69,6 +69,14 @@ class RefundOutcome:
     note: str
 
 
+def cart_of(bouquet: Bouquet) -> list[CartItem]:
+    """Корзина для счёта ЮKassa: каждая строка букета и упаковка."""
+    cart = [CartItem(line.label, line.unit_price, line.qty) for line in bouquet.lines]
+    if bouquet.packaging_price:
+        cart.append(CartItem("Упаковка и работа флориста", bouquet.packaging_price, 1))
+    return cart
+
+
 class ShopService:
     def __init__(self, settings: Settings, stock: StockRepository, orders: OrderRepository,
                  gateway: PaymentGateway, refunds: YooKassaRefunds | None = None,
@@ -109,7 +117,7 @@ class ShopService:
         order = self.orders.create(chat_id, customer, bouquet, delivery, reserved=True)
         description = f"{self.settings.shop_name}: заказ №{order.id}, {bouquet.title.lower()}"
         try:
-            payment = await self.gateway.create_payment(bouquet.total, description)
+            payment = await self.gateway.create_payment(bouquet.total, description, cart_of(bouquet))
         except PaymentError:
             self._cancel(order.id)
             raise

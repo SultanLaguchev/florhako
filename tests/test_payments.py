@@ -4,6 +4,7 @@ from datetime import datetime, timezone
 import httpx
 import pytest
 from mcp.server.mcpserver import MCPServer
+from mcp.server.mcpserver.exceptions import ToolError
 
 from florhako.config import settings_from_env
 from florhako.payments import PaymentError, build_gateway, build_refunds, rub
@@ -22,6 +23,18 @@ def fake_yookassa() -> tuple[MCPServer, dict]:
         calls["create_payment"] = {"amount": amount, "description": description}
         return {"id": "2f4b-1", "status": "pending", "amount": amount,
                 "confirmation": {"type": "redirect", "confirmation_url": "https://yoomoney.ru/checkout/2f4b-1"}}
+
+    @srv.tool()
+    def create_invoice(amount: dict, expires_at: str, cart: list, description: str = "") -> dict:
+        calls["create_invoice"] = {"amount": amount, "cart": cart, "expires_at": expires_at}
+        if calls.get("invoice_forbidden"):
+            raise ToolError("forbidden: Transaction forbidden")
+        return {"id": "inv-1", "status": "pending", "amount": amount, "url": "https://yookassa.ru/my/i/inv-1"}
+
+    @srv.tool()
+    def get_invoice(id: str) -> dict:
+        return {"id": id, "status": "succeeded", "amount": {"value": "1690.00", "currency": "RUB"},
+                "payment_details": {"id": "p-9", "status": "succeeded"}}
 
     @srv.tool()
     def get_payment(id: str) -> dict:
@@ -158,3 +171,30 @@ async def test_network_errors_retry_reads_only(monkeypatch):
     with pytest.raises(PaymentError):
         await gw.create_payment(100, "x")
     assert attempts == ["get_payment"] * 3 + ["create_payment"]
+
+
+async def test_invoice_mode_sends_cart_and_reads_invoice():
+    from florhako.payments import CartItem
+    srv, calls = fake_yookassa()
+    gw = YooKassaMCP("u", "t", server=srv, mode="invoice")
+    cart = [CartItem("Роза красная 60 см", 340, 3), CartItem("Упаковка", 500, 1)]
+    p = await gw.create_payment(1520, "Заказ №3", cart)
+    assert p.id == "invoice:inv-1" and p.confirmation_url.endswith("inv-1")
+    assert calls["create_invoice"]["cart"][0] == {"description": "Роза красная 60 см",
+                                                  "price": {"value": "340.00", "currency": "RUB"}, "quantity": 3}
+    assert calls["create_invoice"]["expires_at"].endswith("Z")
+    assert (await gw.get_payment(p.id)).paid
+    with pytest.raises(ValueError):
+        await gw.create_payment(9999, "x", cart)
+
+
+async def test_invoice_forbidden_falls_back_to_payment():
+    from florhako.payments import CartItem
+    srv, calls = fake_yookassa()
+    calls["invoice_forbidden"] = True
+    gw = YooKassaMCP("u", "t", server=srv, mode="invoice")
+    p = await gw.create_payment(840, "x", [CartItem("Роза", 340, 1), CartItem("Упаковка", 500, 1)])
+    assert p.id == "2f4b-1" and "create_payment" in calls
+    calls.pop("create_invoice")
+    await gw.create_payment(840, "x", [CartItem("Роза", 340, 1), CartItem("Упаковка", 500, 1)])
+    assert "create_invoice" not in calls  # второй раз счёт уже не пробуем
