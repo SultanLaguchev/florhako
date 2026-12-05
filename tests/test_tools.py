@@ -99,3 +99,20 @@ async def test_budget_too_small_and_nothing_matches(toolbox):
     none = await toolbox.execute("compose_bouquet", {"budget": 5000, "include": ["орхидеи"],
                                                      "colors": ["чёрный"]}, ctx())
     assert none.get("nothing_matches") or none["options"]
+
+
+async def test_arguments_are_validated(toolbox):
+    from florhako.agent.tools import coerce
+    assert coerce({"type": "integer", "minimum": 1, "maximum": 10}, "7") == 7
+    assert coerce({"type": "integer"}, "20 000") == 20000
+    assert coerce({"type": "string", "maxLength": 5}, "  длинный текст ") == "длинн"
+    c = ctx()
+    assert "границ" in (await toolbox.execute("compose_bouquet", {"budget": -5}, c))["error"]
+    assert "границ" in (await toolbox.execute("compose_bouquet", {"budget": 10**9}, c))["error"]
+    assert "ожидалось" in (await toolbox.execute("compose_bouquet", {"budget": True}, c))["error"]
+    assert "не хватает" in (await toolbox.execute("request_refund", {"order_id": 1}, c))["error"]
+    ok = await toolbox.execute("compose_bouquet", {"budget": "5000", "colors": "белые", "extra": 1}, c)
+    assert ok["options"]
+    f = ctx(FLORIST)
+    assert "error" in await toolbox.execute("restock", {"item_id": "peony", "qty": 999999}, f)
+    assert "error" in await toolbox.execute("sales_report", {"days": 0}, f)

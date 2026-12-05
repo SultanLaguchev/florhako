@@ -7,7 +7,6 @@
 
 from __future__ import annotations
 
-import inspect
 import logging
 from dataclasses import dataclass, field
 from typing import Any, Awaitable, Callable
@@ -48,9 +47,38 @@ def _obj(required: tuple[str, ...] = (), **props: dict) -> dict:
     return {"type": "object", "properties": props, "required": list(required)}
 
 
-_INT = {"type": "integer"}
-_STR = {"type": "string"}
-_STRS = {"type": "array", "items": {"type": "string"}}
+def _int(lo: int, hi: int) -> dict:
+    return {"type": "integer", "minimum": lo, "maximum": hi}
+
+
+def _str(max_len: int = 200) -> dict:
+    return {"type": "string", "maxLength": max_len}
+
+
+_STRS = {"type": "array", "items": {"type": "string", "maxLength": 40}, "maxItems": 10}
+_BUDGET = _int(1, 1_000_000)
+_DAYS = _int(1, 365)
+_STEM = _int(20, 120)
+_ORDER = _int(1, 10_000_000)
+
+
+def coerce(schema: dict, value: Any) -> Any:
+    """Проверить и привести аргумент от нейросети к схеме: числа в границах, строки не длиннее нормы."""
+    kind = schema.get("type")
+    if kind == "integer":
+        if isinstance(value, bool):
+            raise ValueError("ожидалось число")
+        number = int(float(str(value).replace(" ", "").replace(",", ".")))
+        lo, hi = schema.get("minimum"), schema.get("maximum")
+        if (lo is not None and number < lo) or (hi is not None and number > hi):
+            raise ValueError(f"число {number} вне допустимых границ {lo}–{hi}")
+        return number
+    if kind == "string":
+        return str(value).strip()[: schema.get("maxLength", 200)]
+    if kind == "array":
+        items = value if isinstance(value, list) else [value]
+        return [coerce(schema["items"], v) for v in items[: schema.get("maxItems", 10)] if str(v).strip()]
+    return value
 
 
 def money(n: int) -> str:
@@ -92,9 +120,13 @@ class Toolbox:
         tool = self._tools.get(name)
         if tool is None or ctx.session.role not in tool.roles:
             return {"error": f"инструмент {name} недоступен"}
-        allowed = set(inspect.signature(tool.func).parameters) - {"ctx"}
-        clean = {k: v for k, v in (args or {}).items() if k in allowed and v not in (None, "")}
+        props = tool.parameters["properties"]
         try:
+            clean = {k: coerce(props[k], v) for k, v in (args or {}).items()
+                     if k in props and v not in (None, "", [])}
+            missing = [k for k in tool.parameters["required"] if k not in clean]
+            if missing:
+                return {"error": "не хватает аргументов: " + ", ".join(missing)}
             return await tool.func(ctx, **clean)
         except (ShopError, PaymentError, ValueError) as e:
             return {"error": str(e)}
@@ -108,36 +140,36 @@ class Toolbox:
         self._add("compose_bouquet",
                   "Собрать до 3 вариантов букета из наличия под бюджет клиента. Картинки, состав и цена "
                   "уходят клиенту сами. budget — ровно сумма клиента в рублях, вместе с упаковкой.",
-                  _obj(("budget",), budget=_INT, colors=_STRS, exclude=_STRS, include=_STRS,
-                       occasion=_STR, preferred_stem_cm=_INT, min_stem_cm=_INT, max_stem_cm=_INT),
+                  _obj(("budget",), budget=_BUDGET, colors=_STRS, exclude=_STRS, include=_STRS,
+                       occasion=_str(100), preferred_stem_cm=_STEM, min_stem_cm=_STEM, max_stem_cm=_STEM),
                   (CUSTOMER,), self.compose_bouquet)
         self._add("create_payment",
                   "Оформить заказ выбранного варианта и выдать кнопку оплаты ЮKassa. Вызывать, когда известны "
                   "вариант, адрес (или самовывоз), время, получатель и телефон.",
-                  _obj(("option",), option=_INT, address=_STR, when=_STR, recipient=_STR, phone=_STR,
-                       card_text=_STR),
+                  _obj(("option",), option=_int(1, 3), address=_str(300), when=_str(100), recipient=_str(100),
+                       phone=_str(30), card_text=_str(500)),
                   (CUSTOMER,), self.create_payment)
         self._add("check_payment_status", "Проверить оплату заказа в ЮKassa.",
-                  _obj(("order_id",), order_id=_INT), (CUSTOMER,), self.check_payment_status)
+                  _obj(("order_id",), order_id=_ORDER), (CUSTOMER,), self.check_payment_status)
         self._add("my_orders", "Заказы клиента и их статусы.", _obj(), (CUSTOMER,), self.my_orders)
         self._add("request_refund", "Передать флористу запрос на возврат денег за оплаченный заказ.",
-                  _obj(("order_id", "reason"), order_id=_INT, reason=_STR), (CUSTOMER,), self.request_refund)
+                  _obj(("order_id", "reason"), order_id=_ORDER, reason=_str(500)), (CUSTOMER,), self.request_refund)
         self._add("expiring_stock", "Цветы, которые скоро завянут — их нужно продать первыми.",
                   _obj(), (FLORIST,), self.expiring_stock)
         self._add("sales_report", "Отчёт о продажах за N дней: выручка, заказы, средний чек, возвраты, топ цветов.",
-                  _obj(days=_INT), (FLORIST,), self.sales_report)
-        self._add("recent_orders", "Последние заказы магазина.", _obj(limit=_INT), (FLORIST,), self.recent_orders)
+                  _obj(days=_DAYS), (FLORIST,), self.sales_report)
+        self._add("recent_orders", "Последние заказы магазина.", _obj(limit=_int(1, 50)), (FLORIST,), self.recent_orders)
         self._add("restock", "Приход партии: item_id из get_stock, количество и (необязательно) новая цена за стебель.",
-                  _obj(("item_id", "qty"), item_id=_STR, qty=_INT, price=_INT), (FLORIST,), self.restock)
+                  _obj(("item_id", "qty"), item_id=_str(60), qty=_int(1, 10_000), price=_int(1, 100_000)), (FLORIST,), self.restock)
         self._add("yookassa_payments", "Платежи магазина прямо из ЮKassa (MCP get_payments) за N дней.",
-                  _obj(days=_INT), (FLORIST,), self.yookassa_payments)
+                  _obj(days=_DAYS), (FLORIST,), self.yookassa_payments)
         self._add("reconcile_payments",
                   "Сверить заказы с платежами ЮKassa (MCP get_payments) за N дней: найти пропущенные оплаты и расхождения.",
-                  _obj(days=_INT), (FLORIST,), self.reconcile_payments)
+                  _obj(days=_DAYS), (FLORIST,), self.reconcile_payments)
         self._add("stock_alerts", "Что заканчивается и что скоро завянет, плюс предложение букета дня.",
                   _obj(), (FLORIST,), self.stock_alerts)
         self._add("yookassa_refunds", "Возвраты магазина из ЮKassa (MCP get_refunds) за N дней.",
-                  _obj(days=_INT), (FLORIST,), self.yookassa_refunds)
+                  _obj(days=_DAYS), (FLORIST,), self.yookassa_refunds)
 
     # ---------- инструменты клиента ----------
     async def get_stock(self, ctx: ToolContext) -> dict[str, Any]:
