@@ -1,0 +1,23 @@
+[project]
+name = "florhako"
+version = "0.1.0"
+description = "FlorHako — Telegram ИИ-флорист: букеты из наличия, ИИ-фото, оплата через MCP ЮKassa"
+requires-python = ">=3.11"
+dependencies = [
+    "aiogram>=3.13,<4",
+    "openai>=1.40",
+    "mcp>=2.0,<3",
+    "httpx>=0.27",
+    "python-dotenv>=1.0",
+]
+
+[project.optional-dependencies]
+dev = ["pytest>=8", "pytest-asyncio>=0.23"]
+
+[tool.setuptools.packages.find]
+include = ["florhako*"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"

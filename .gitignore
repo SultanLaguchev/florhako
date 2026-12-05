@@ -1,0 +1,12 @@
+# окружение
+.venv/
+__pycache__/
+*.pyc
+*.egg-info/
+.pytest_cache/
+
+# секреты и локальное состояние — не коммитим
+.env
+*.log
+data/*.sqlite3
+data/stock.csv
