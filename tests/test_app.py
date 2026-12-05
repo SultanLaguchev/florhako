@@ -1,17 +1,31 @@
 import asyncio
+from datetime import datetime
 
 import pytest
 
 from florhako import app as app_module
 from florhako.composer import ComposeRequest
+from florhako.jobs import StockWatcher, periodic, reconcile_job
 from florhako.orders import Delivery
 
 
-async def test_payment_watcher_marks_orders_paid(shop, clock, notifier):
-    b = shop.compose(ComposeRequest(3000)).bouquets[0]
-    order, _ = await shop.place_order(1, "", b, Delivery())
+async def test_periodic_survives_errors():
+    calls = []
+
+    async def job():
+        calls.append(1)
+        raise RuntimeError("network")
+
+    task = asyncio.create_task(periodic("t", 0.01, job))
+    await asyncio.sleep(0.1)
+    task.cancel()
+    assert len(calls) >= 3
+
+
+async def test_periodic_payment_check_marks_paid(shop, clock, notifier):
+    order, _ = await shop.place_order(1, "", shop.compose(ComposeRequest(3000)).bouquets[0], Delivery())
     clock.now = 30
-    task = asyncio.create_task(app_module.payment_watcher(shop, 0.01))
+    task = asyncio.create_task(periodic("payments", 0.01, shop.poll_pending))
     for _ in range(100):
         await asyncio.sleep(0.01)
         if notifier.events:
@@ -20,18 +34,37 @@ async def test_payment_watcher_marks_orders_paid(shop, clock, notifier):
     assert notifier.events[0] == ("paid", order.id, "")
 
 
-async def test_payment_watcher_survives_errors(shop, monkeypatch):
-    calls = []
+async def test_stock_watcher_no_spam_and_daily_digest(shop, notifier):
+    w = StockWatcher(shop, digest_hour=9)
+    morning = datetime(2026, 12, 5, 9, 30)
+    first = await w.run_once(morning)
+    assert len(first) == 2 and first[0].startswith("📦") and "Букет дня" in first[1]
+    assert await w.run_once(datetime(2026, 12, 5, 10, 30)) == []           # те же оповещения — молчим
+    shop.stock.deduct({"peony": 35})
+    again = await w.run_once(datetime(2026, 12, 5, 11, 30))
+    assert len(again) == 1 and "Пион" in again[0]
+    assert len(await w.run_once(datetime(2026, 12, 6, 9, 5))) == 2         # новый день
+    assert [e[0] for e in notifier.events] == ["alert"] * 5
 
-    async def boom():
-        calls.append(1)
-        raise RuntimeError("network")
 
-    monkeypatch.setattr(shop, "poll_pending", boom)
-    task = asyncio.create_task(app_module.payment_watcher(shop, 0.01))
-    await asyncio.sleep(0.1)
-    task.cancel()
-    assert len(calls) >= 3
+async def test_stock_watcher_digest_waits_for_morning(shop):
+    msgs = await StockWatcher(shop, digest_hour=9).run_once(datetime(2026, 12, 5, 7, 0))
+    assert len(msgs) == 1 and msgs[0].startswith("📦")
+
+
+async def test_reconcile_job_alerts_only_on_problems(shop, clock, notifier, monkeypatch):
+    await reconcile_job(shop)
+    assert notifier.events == []
+
+    async def payments(since, limit=50):
+        return []
+
+    order, _ = await shop.place_order(1, "", shop.compose(ComposeRequest(3000)).bouquets[0], Delivery())
+    clock.now = 30
+    await shop.check_payment(order.id)
+    monkeypatch.setattr(shop.gateway, "list_payments", payments)
+    await reconcile_job(shop)
+    assert notifier.events[-1][0] == "alert" and f"№{order.id}" in notifier.events[-1][1]
 
 
 class FakeDispatcher:

@@ -2,7 +2,8 @@
 
 Что крутится одновременно:
 - long polling aiogram (сообщения и кнопки);
-- фоновая проверка неоплаченных заказов через MCP get_payment (клиенту не нужно жать «Я оплатил»);
+- фоновые задачи (jobs.py): оплаты через MCP get_payment, отмена неоплаченных заказов,
+  сверка с MCP get_payments, оповещения о складе и букет дня;
 - watchdog, который перезапускает зависший polling.
 """
 
@@ -19,6 +20,7 @@ from aiogram.types import BotCommand, BotCommandScopeChat, BotCommandScopeDefaul
 
 from florhako.config import Settings, load_settings
 from florhako.factory import build_app
+from florhako.jobs import background_tasks
 from florhako.shop import ShopService
 from florhako.telegram.controller import BotController
 from florhako.telegram.handlers import build_router
@@ -39,18 +41,6 @@ FLORIST_COMMANDS = [BotCommand(command="stock", description="Остатки"),
                     BotCommand(command="as_florist", description="Режим флориста")]
 
 
-async def payment_watcher(shop: ShopService, interval: float) -> None:
-    """Каждые interval секунд спрашиваем ЮKassa о неоплаченных заказах."""
-    while True:
-        await asyncio.sleep(interval)
-        try:
-            paid = await shop.poll_pending()
-            if paid:
-                log.info("Фоновая проверка: оплачено заказов — %s", paid)
-        except Exception:
-            log.exception("Фоновая проверка платежей упала, продолжаю")
-
-
 async def run_supervised(dp: Dispatcher, bot: Bot, shop: ShopService, settings: Settings,
                          watchdog_interval: float = 30, restart_delay: float = 5) -> None:
     """Polling + фоновые задачи. Если что-то упало или зависло — пауза и перезапуск."""
@@ -59,8 +49,8 @@ async def run_supervised(dp: Dispatcher, bot: Bot, shop: ShopService, settings: 
             dp.start_polling(bot, handle_signals=False, close_bot_session=False), name="polling")
         tasks = {
             polling,
-            asyncio.create_task(payment_watcher(shop, settings.payment_poll_seconds), name="payments"),
             asyncio.create_task(PollingWatchdog(bot).guard(polling, watchdog_interval), name="watchdog"),
+            *background_tasks(shop),
         }
         try:
             done, pending = await asyncio.wait(tasks, return_when=asyncio.FIRST_COMPLETED)
