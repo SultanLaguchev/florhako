@@ -10,3 +10,4 @@ __pycache__/
 *.log
 data/*.sqlite3
 data/stock.csv
+cli_images/
