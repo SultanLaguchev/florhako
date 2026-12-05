@@ -162,3 +162,57 @@ class StockRepository:
             self.save(items)
             return fresh
         raise KeyError(item_id)
+
+
+REQUIRED_COLUMNS = ("id", "name", "category", "qty", "price", "received", "shelf_life_days")
+
+
+@dataclass(frozen=True)
+class StockIssue:
+    row: int          # номер строки в файле (1 — заголовок), 0 — файл целиком
+    message: str
+    fatal: bool = True
+
+
+def validate_csv(path: Path, today: date) -> tuple[list[StockItem], list[StockIssue]]:
+    """Проверить CSV склада нового магазина: понятные ошибки с номерами строк."""
+    path = Path(path)
+    if not path.exists():
+        return [], [StockIssue(0, f"Файл {path} не найден")]
+    items: list[StockItem] = []
+    issues: list[StockIssue] = []
+    try:
+        with path.open(encoding="utf-8-sig", newline="") as f:
+            reader = csv.DictReader(f)
+            missing = [c for c in REQUIRED_COLUMNS if c not in (reader.fieldnames or [])]
+            if missing:
+                return [], [StockIssue(1, "Нет колонок: " + ", ".join(missing)
+                                       + ". Нужны: " + ", ".join(_FIELDS))]
+            seen: set[str] = set()
+            for n, row in enumerate(reader, start=2):
+                if not (row.get("id") or "").strip():
+                    continue
+                try:
+                    item = _from_row(row)
+                except (ValueError, KeyError, TypeError) as e:
+                    issues.append(StockIssue(n, f"не читается: {e}"))
+                    continue
+                if item.id in seen:
+                    issues.append(StockIssue(n, f"повторяется id {item.id!r}"))
+                    continue
+                seen.add(item.id)
+                if item.received > today:
+                    issues.append(StockIssue(n, f"{item.id}: дата поставки в будущем ({item.received})"))
+                if not item.name_en:
+                    issues.append(StockIssue(n, f"{item.id}: нет name_en — картинка будет менее точной", False))
+                if not item.is_available(today) and item.qty > 0:
+                    issues.append(StockIssue(n, f"{item.id}: цветы уже завяли — спишите их", False))
+                items.append(item)
+    except UnicodeDecodeError:
+        return [], [StockIssue(0, "Файл не в UTF-8. В Excel: «Сохранить как» → CSV UTF-8")]
+    flowers = [i for i in items if i.category == "flower" and i.is_available(today) and i.qty >= 3]
+    if len(flowers) < 1:
+        issues.append(StockIssue(0, "Нет ни одного свежего цветка (category=flower) в количестве от 3 шт."))
+    if not any(i.category == "green" for i in items):
+        issues.append(StockIssue(0, "Нет зелени (category=green) — букеты будут без неё", False))
+    return items, issues

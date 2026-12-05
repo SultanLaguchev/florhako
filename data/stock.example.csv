@@ -1,0 +1,7 @@
+id,name,name_en,category,color,qty,price,stem_cm,received,shelf_life_days
+rose_red_60,Роза красная,red Ecuador rose,flower,красный,100,340,60,2026-12-04,7
+rose_white_50,Роза белая,white rose,flower,белый,60,250,50,2026-12-03,7
+tulip_yellow,Тюльпан жёлтый,yellow tulip,flower,жёлтый,50,170,40,2026-12-04,6
+eustoma,Эустома,lilac lisianthus,flower,сиреневый,30,350,50,2026-12-02,8
+gypsophila,Гипсофила,white gypsophila,filler,белый,20,300,50,2026-12-03,10
+eucalyptus,Эвкалипт,eucalyptus,green,зелёный,40,180,60,2026-12-03,14

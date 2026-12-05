@@ -8,9 +8,11 @@
 
 from __future__ import annotations
 
+import argparse
 import asyncio
 import logging
 import sys
+from pathlib import Path
 
 from aiogram import Bot, Dispatcher
 from aiogram.types import BotCommand, BotCommandScopeChat, BotCommandScopeDefault
@@ -87,11 +89,12 @@ async def setup_commands(bot: Bot, florist_chat_id: int | None) -> None:
         log.warning("Не удалось обновить меню команд: %s", e)
 
 
-async def run() -> None:
-    settings = load_settings()
+async def run(env_file: Path | None = None) -> None:
+    settings = load_settings(env_file)
     problems = settings.problems()
     if problems:
-        print("Не хватает настроек в .env:\n  - " + "\n  - ".join(problems), file=sys.stderr)
+        print("Не хватает настроек:\n  - " + "\n  - ".join(problems)
+              + "\nПроверка: python -m florhako.doctor", file=sys.stderr)
         sys.exit(1)
 
     bot = Bot(settings.telegram_bot_token)
@@ -119,7 +122,10 @@ async def run() -> None:
 
 
 def main() -> None:
+    parser = argparse.ArgumentParser(description="FlorHako — Telegram-бот цветочного магазина")
+    parser.add_argument("--env", type=Path, help="файл настроек магазина (по умолчанию .env)")
+    args = parser.parse_args()
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
     logging.getLogger("httpx").setLevel(logging.WARNING)
     logging.getLogger("httpx2").setLevel(logging.WARNING)
-    asyncio.run(run())
+    asyncio.run(run(args.env))

@@ -12,8 +12,8 @@ from florhako.config import load_settings
 from florhako.factory import build_app
 
 
-async def chat(role: str, out_dir: Path) -> None:
-    app = build_app(load_settings())
+async def chat(role: str, out_dir: Path, env_file: Path | None = None) -> None:
+    app = build_app(load_settings(env_file))
     session = Session(chat_id=0, role=role, customer_name="Консоль")
     out_dir.mkdir(parents=True, exist_ok=True)
     print(f"{app.settings.shop_name} — {role}. Пустая строка — выход.")
@@ -39,9 +39,10 @@ def main() -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument("--florist", action="store_true", help="говорить как флорист")
     parser.add_argument("--out", default="cli_images", help="куда сохранять картинки")
+    parser.add_argument("--env", type=Path, help="файл настроек магазина")
     args = parser.parse_args()
     logging.basicConfig(level=logging.WARNING)
-    asyncio.run(chat(FLORIST if args.florist else CUSTOMER, Path(args.out)))
+    asyncio.run(chat(FLORIST if args.florist else CUSTOMER, Path(args.out), args.env))
 
 
 if __name__ == "__main__":

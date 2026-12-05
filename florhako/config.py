@@ -10,7 +10,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Mapping
 
-from dotenv import load_dotenv
+from dotenv import dotenv_values, load_dotenv
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 
@@ -128,6 +128,14 @@ def settings_from_env(env: Mapping[str, str]) -> Settings:
 
 
 def load_settings(env_file: Path | None = None) -> Settings:
-    """Прочитать .env (если есть) и переменные окружения."""
-    load_dotenv(env_file or PROJECT_ROOT / ".env")
-    return settings_from_env(os.environ)
+    """Настройки магазина.
+
+    Без аргумента: .env проекта, переменные окружения важнее файла.
+    С явным файлом (--env shops/roza.env): значения файла важнее — так на одном сервере
+    можно запустить несколько магазинов, каждый со своим файлом.
+    """
+    if env_file is None:
+        load_dotenv(PROJECT_ROOT / ".env")
+        return settings_from_env(os.environ)
+    file_values = {k: v for k, v in dotenv_values(env_file).items() if v is not None}
+    return settings_from_env({**os.environ, **file_values})
